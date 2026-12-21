@@ -207,6 +207,9 @@ export interface ModelReadInputs {
   readonly plans: readonly Plan[];
   readonly invalidPlanVersionIds: readonly string[];
   readonly outcomes: readonly StoredOutcome[];
+  /** The outcome list was cut at the read bound; counts and ranking
+   *  over it may miss older evidence. */
+  readonly outcomesTruncated: boolean;
   readonly residuals: readonly LatestResidualWindowRow[];
   readonly deviceId: string | undefined;
   readonly privacyLayers: readonly PrivacyPolicyConfig[];
@@ -231,6 +234,9 @@ export interface PlanReadInputs {
   /** The unpriced candidate list was cut at the configured bound. */
   readonly unpricedTruncated: boolean;
   readonly residuals: readonly LatestResidualWindowRow[];
+  /** The residual observation list was cut at the read bound; a usable
+   *  reset may be missing from the derived windows. */
+  readonly residualsTruncated: boolean;
   readonly deviceId: string | undefined;
 }
 
@@ -276,6 +282,10 @@ export interface OpenFormsReadOptions {
   readonly privacy?: PrivacyPolicyConfig;
   /** Bound for the F4 unpriced-candidate list (default 100000). */
   readonly unpricedLimit?: number;
+  /** Bound for the outcome list feeding F2 (default 100000). */
+  readonly outcomesLimit?: number;
+  /** Bound for residual observations feeding F4 (default 200). */
+  readonly residualObservationLimit?: number;
 }
 
 function safeCount(value: unknown): number {
@@ -888,6 +898,11 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
         const { plans, invalidPlanVersionIds } = lenientPlans(tx);
         const facts = current.store.listPricedFacts(tx);
         const unpriced = unpricedCandidates(tx, facts, options.unpricedLimit);
+        // One extra row detects the bound instead of silently dropping
+        // older outcomes from ranking and per-device counts.
+        const outcomeLimit = Number.isSafeInteger(options.outcomesLimit) && (options.outcomesLimit ?? 0) > 0
+          ? options.outcomesLimit! : 100_000;
+        const outcomeRows = current.store.listOutcomes(tx, outcomeLimit + 1);
         return {
           trustedSnapshots: current.store.listSnapshots(tx),
           archivedSnapshots: current.store.listArchivedSnapshots(tx),
@@ -895,7 +910,8 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
           facts,
           plans,
           invalidPlanVersionIds,
-          outcomes: current.store.listOutcomes(tx, 100_000),
+          outcomes: outcomeRows.slice(0, outcomeLimit),
+          outcomesTruncated: outcomeRows.length > outcomeLimit,
           residuals: current.store.listLatestResidualWindows(tx),
           deviceId: current.store.deviceId(tx) ?? undefined,
           privacyLayers: options.privacy !== undefined ? [options.privacy] : [],
@@ -913,12 +929,17 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
         // All recent residual observations (bounded), not only the
         // latest per scope: a derived window row must reference the
         // observation that supplied its reset, which may be older
-        // than the newest observation for another window key.
+        // than the newest observation for another window key. One extra
+        // row detects the bound instead of silently hiding a reset.
+        const residualLimit = Number.isSafeInteger(options.residualObservationLimit) &&
+            (options.residualObservationLimit ?? 0) > 0
+          ? options.residualObservationLimit! : 200;
         const observations = queryAll(
           tx,
           `SELECT id, account_scope, kind, observed_at
-           FROM residual_observation ORDER BY observed_at DESC, id DESC LIMIT 200`,
+           FROM residual_observation ORDER BY observed_at DESC, id DESC LIMIT ${residualLimit + 1}`,
         );
+        const boundedObservations = observations.slice(0, residualLimit);
         const windowRows = queryAll(
           tx,
           "SELECT observation_id, window_key, percent_scaled, resets_at, status FROM residual_window",
@@ -948,7 +969,7 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
         const unpriced = unpricedCandidates(tx, selectedFacts, options.unpricedLimit);
         const unpricedFacts = unpriced.facts;
         const unpricedTruncated = unpriced.truncated;
-        const residuals: LatestResidualWindowRow[] = observations.flatMap((o) => {
+        const residuals: LatestResidualWindowRow[] = boundedObservations.flatMap((o) => {
           const observedAtMs = safeMs(o["observed_at"]);
           if (observedAtMs === undefined) return [];
           return (winsByObs.get(String(o["id"])) ?? []).map((w) => ({
@@ -966,6 +987,7 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
           invalidPriceVersionIds,
           invalidKindVersionIds,
           residuals,
+          residualsTruncated: observations.length > residualLimit,
           unpricedFacts,
           unpricedTruncated,
           deviceId: current.store.deviceId(tx) ?? undefined,

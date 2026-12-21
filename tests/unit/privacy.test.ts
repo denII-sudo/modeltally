@@ -403,6 +403,34 @@ describe("computeEligibleRecommendations", () => {
     ));
   });
 
+  test("privacyPopulation resolves inference even when ranking is filtered to one model", () => {
+    const snaps = [snapshot({
+      id: "snap-pop",
+      models: [
+        { providerId: "opencode-go", modelId: "m-zdrminus", aliases: [], rates: [], timeMultipliers: [], privacy: { training: false, zdr: false } },
+        { providerId: "opencode-go", modelId: "m-trn", aliases: [], rates: [], timeMultipliers: [], privacy: { training: true, zdr: false } },
+      ],
+    })];
+    const all = [...twoSuccesses("m-zdrminus"), ...twoSuccesses("m-trn")];
+    const targetOnly = twoSuccesses("m-zdrminus");
+    const privacyLayers = [{ groups: { TRN: "deny" as const } }];
+    const withoutPopulation = computeEligibleRecommendations(targetOnly, NOW, {
+      snapshots: snaps,
+      privacyLayers,
+    });
+    const withPopulation = computeEligibleRecommendations(targetOnly, NOW, {
+      snapshots: snaps,
+      privacyLayers,
+      privacyPopulation: all,
+    });
+    // Target-only population: TRN has no models, so no inference applies.
+    assert.equal(withoutPopulation.groups[0]?.privacy?.source, "builtin");
+    // Full population: TRN (deny) is the inference source and tightens ZDR-.
+    const target = [...withPopulation.groups, ...withPopulation.deniedGroups][0];
+    assert.equal(target?.privacy?.source, "most_numerous");
+    assert.equal(target?.privacy?.level, "deny");
+  });
+
   test("explicit UNK advise honoured end-to-end", () => {
     const r = computeEligibleRecommendations(twoSuccesses("m-zdrplus"), NOW, {
       snapshots: [],

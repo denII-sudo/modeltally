@@ -377,6 +377,8 @@ export function computeEligibleRecommendations(
     readonly privacyLayers?: readonly PrivacyPolicyConfig[];
     readonly taskClass?: string;
     readonly manualOnly?: boolean;
+    /** Outcomes used only to resolve the privacy policy population. */
+    readonly privacyPopulation?: readonly StoredOutcome[];
     /** The host's own model catalog: models it currently allows. */
     readonly hostAllowedModels?: readonly {
       readonly providerId: string;
@@ -389,18 +391,23 @@ export function computeEligibleRecommendations(
     ...(opts.taskClass !== undefined ? { taskClass: opts.taskClass } : {}),
     ...(opts.manualOnly === true ? { manualOnly: true } : {}),
   });
+  const population = opts.privacyPopulation ?? outcomes;
+  const populationRanked = population === outcomes
+    ? ranked
+    : computeRecommendations(population, nowMs);
   const classifications = new Map<string, PrivacyClassification>();
-  for (const g of ranked.groups) {
-    const key = modelKeyOf(g.providerId, g.modelId);
-    if (!classifications.has(key)) {
-      classifications.set(
-        key,
-        opts.hostAllowedUnavailable === true
-          ? unk("host_allowed_unavailable")
-          : privacyAttributesConsensus(opts.snapshots, g.providerId, g.modelId),
-      );
-    }
-  }
+  const classify = (providerId: string, modelId: string): void => {
+    const key = modelKeyOf(providerId, modelId);
+    if (classifications.has(key)) return;
+    classifications.set(
+      key,
+      opts.hostAllowedUnavailable === true
+        ? unk("host_allowed_unavailable")
+        : privacyAttributesConsensus(opts.snapshots, providerId, modelId),
+    );
+  };
+  for (const g of populationRanked.groups) classify(g.providerId, g.modelId);
+  for (const g of ranked.groups) classify(g.providerId, g.modelId);
   const policy = resolvePrivacyPolicy(opts.privacyLayers ?? [], [...classifications.values()]);
   const hostCatalog = opts.hostAllowedModels !== undefined
     ? new Set(opts.hostAllowedModels.map((m) => modelKeyOf(m.providerId, m.modelId)))
@@ -495,6 +502,8 @@ export function computeHostRecommendations(
     readonly privacyLayers?: readonly PrivacyPolicyConfig[];
     readonly taskClass?: string;
     readonly manualOnly?: boolean;
+    /** Outcomes used only to resolve the privacy policy population. */
+    readonly privacyPopulation?: readonly StoredOutcome[];
     /** The host's own model catalog, when the caller has a host. */
     readonly hostAllowedModels?: readonly {
       readonly providerId: string;

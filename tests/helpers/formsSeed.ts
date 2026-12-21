@@ -326,13 +326,19 @@ export function seedInvalidWindows(path: string): void {
 
 export async function startForms(
   sidecarPath: string,
-  extra: { identityRaw?: unknown; retention?: any; privacy?: any } = {},
+  extra: {
+    identityRaw?: unknown; retention?: any; privacy?: any;
+    limits?: { outcomes?: number; residuals?: number };
+  } = {},
 ): Promise<{ started: StartedFormsServer; readPort: ReturnType<typeof openFormsReadPort> }> {
   const readPort = openFormsReadPort({
     sidecarPath, sourceConfigured: false,
     ...(extra.identityRaw !== undefined ? { identityRaw: extra.identityRaw } : {}),
     ...(extra.retention !== undefined ? { retention: extra.retention } : {}),
     ...(extra.privacy !== undefined ? { privacy: extra.privacy } : {}),
+    ...(extra.limits?.outcomes !== undefined ? { outcomesLimit: extra.limits.outcomes } : {}),
+    ...(extra.limits?.residuals !== undefined
+      ? { residualObservationLimit: extra.limits.residuals } : {}),
   });
   const started = await startFormsServer({ readPort, port: 0, now: () => NOW });
   return { started, readPort };

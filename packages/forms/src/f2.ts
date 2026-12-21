@@ -438,10 +438,15 @@ function lookupRecommendation(
     outcomeMatches(o, provider, model, catalogProviderId, inputs.latestSnapshots) &&
     (sel.variant === undefined || o.variant === sel.variant) &&
     (sel.device === undefined || o.deviceId === sel.device));
-  if (filtered.length === 0) return { kind: "missing", hadOutcomes: false };
+  if (filtered.length === 0) {
+    // A truncated outcome list cannot prove this model had no outcomes:
+    // its older rows may have been cut.
+    return { kind: "missing", hadOutcomes: inputs.outcomesTruncated };
+  }
   const result = computeHostRecommendations(filtered, nowMs, {
     snapshots: inputs.latestSnapshots,
     privacyLayers: inputs.privacyLayers,
+    privacyPopulation: inputs.outcomes,
     ...(sel.taskClass !== undefined ? { taskClass: sel.taskClass } : {}),
   });
   const all = [...result.groups, ...result.deniedGroups];
@@ -472,11 +477,19 @@ function buildRecommendation(
   nowMs: number,
   lookup: RecommendationResult,
   localDeviceId?: string,
+  truncated = false,
 ): Section<ModelRecommendationView> {
   if (lookup.kind === "missing") {
     return unknownSection(
       [makeUnknown("outcomes", lookup.hadOutcomes ? "insufficient_evidence" : "not_recorded")],
-      opts(nowMs, nowMs),
+      opts(nowMs, nowMs, truncated
+        ? {
+            coverage: {
+              scope: "selection", devicesIncluded: [], unattributed: false,
+              complete: false,
+            },
+          }
+        : {}),
     );
   }
   const { group, filtered } = lookup;
@@ -495,7 +508,7 @@ function buildRecommendation(
     filtered.flatMap((o) => (o.deviceId !== undefined ? [String(o.deviceId)] : [])),
   )].sort();
   const recUnattributed = filtered.some((o) => o.deviceId === undefined);
-  return knownSection(data, opts(nowMs, nowMs, {
+  const envOpts = opts(nowMs, nowMs, {
     provenance: {
       sourceKinds: ["sidecar"],
       devices: [
@@ -513,9 +526,12 @@ function buildRecommendation(
       scope: "selection",
       devicesIncluded: recDevices,
       unattributed: recUnattributed,
-      complete: filtered.every((o) => o.deviceId !== undefined),
+      complete: !truncated && filtered.every((o) => o.deviceId !== undefined),
     },
-  }));
+  });
+  return truncated
+    ? partialSection(data, [makeUnknown("outcomes", "insufficient_evidence")], envOpts)
+    : knownSection(data, envOpts);
 }
 
 function buildPerDeviceOutcomes(
@@ -558,7 +574,7 @@ function buildPerDeviceOutcomes(
       failures: countOf(g.failuresN),
       total: countOf(g.successesN + g.failuresN),
     }));
-  return knownSection(rows, opts(nowMs, nowMs, {
+  const envOpts = opts(nowMs, nowMs, {
     provenance: {
       sourceKinds: ["sidecar"],
       devices: rows.map((r) => ({
@@ -571,9 +587,12 @@ function buildPerDeviceOutcomes(
       scope: "selection",
       devicesIncluded: rows.flatMap((r) => (r.deviceId !== undefined ? [r.deviceId] : [])),
       unattributed: rows.some((r) => r.deviceId === undefined),
-      complete: rows.every((r) => r.deviceId !== undefined),
+      complete: !inputs.outcomesTruncated && rows.every((r) => r.deviceId !== undefined),
     },
-  }));
+  });
+  return inputs.outcomesTruncated
+    ? partialSection(rows, [makeUnknown("outcomes", "insufficient_evidence")], envOpts)
+    : knownSection(rows, envOpts);
 }
 
 function buildPlanCoverage(
@@ -648,7 +667,7 @@ export function buildModelCard(
   const hostAllowed = knownSection({ status: "unreported" as const }, opts(nowMs, nowMs, {
     provenance: { sourceKinds: ["sidecar"] },
   }));
-  const recommendation = buildRecommendation(nowMs, lookup, inputs.deviceId);
+  const recommendation = buildRecommendation(nowMs, lookup, inputs.deviceId, inputs.outcomesTruncated);
   const perDeviceOutcomes = buildPerDeviceOutcomes(nowMs, inputs, provider, model, sel);
   const spendEnv = buildSpendList(nowMs, {
     facts: inputs.facts,
@@ -719,7 +738,7 @@ export function buildModelCard(
       scope: "selection",
       devicesIncluded,
       unattributed: outerUnattributed,
-      complete: !outerUnattributed,
+      complete: !outerUnattributed && !inputs.outcomesTruncated,
     },
   });
 }

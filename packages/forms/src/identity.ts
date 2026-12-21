@@ -29,7 +29,22 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return v !== null && typeof v === "object" && !Array.isArray(v);
 }
 
-/** Trimmed 1-64 printable characters, no control chars or newlines. */
+/** Trimmed 1-64 printable characters, no control chars or newlines.
+ *  A label is a display name, not a path or a secret: path-, URL-,
+ *  e-mail- and credential-shaped values are rejected. */
+const LABEL_REJECT: readonly RegExp[] = [
+  /[\\/]/, // path separators
+  /^[A-Za-z]:/, // drive letter
+  /^\.\.?$/, // dot segments
+  /^[^\s@]+@[^\s@]+\.[^\s@]+$/, // e-mail
+  /(?:^|[-_])(?:sk|pk|ghp|gho|ghs|github_pat|xox[abprs])[-_]/i, // token prefixes
+  /AIza[0-9A-Za-z_-]{35}/, // Google API key
+  /AKIA[0-9A-Z]{16}/, // AWS access key id
+  /eyJ[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+\./, // JWT
+  /[A-Fa-f0-9]{32,}/, // long hex token
+  /^[A-Za-z0-9_-]{40,}$/, // long opaque token
+];
+
 export function validLocalLabel(value: unknown): string | undefined {
   if (typeof value !== "string") return undefined;
   const trimmed = value.trim();
@@ -38,6 +53,7 @@ export function validLocalLabel(value: unknown): string | undefined {
     const code = ch.codePointAt(0) ?? 0;
     if (code < 0x20 || code === 0x7f) return undefined;
   }
+  if (LABEL_REJECT.some((re) => re.test(trimmed))) return undefined;
   return trimmed;
 }
 

@@ -346,7 +346,12 @@ export function buildPlan(
   // historical slice), and a reset still ahead of asOf. An expired
   // reset is historical evidence at most, not a live countdown:
   // without a usable reset the view falls back to all-history.
-  const residualsForScope = inputs.residuals.filter((r) => r.accountScope === selectedProvider);
+  // A truncated residual history cannot prove which reset is missing:
+  // never claim a derived grid from it, fall back to all-history and
+  // disclose the unknown observation dimension there.
+  const residualsForScope = inputs.residualsTruncated
+    ? []
+    : inputs.residuals.filter((r) => r.accountScope === selectedProvider);
   const usableResetByKey = new Map<string, (typeof residualsForScope)[number]>();
   for (const r of residualsForScope) {
     if (r.status !== "ok") continue;
@@ -453,8 +458,13 @@ export function buildPlan(
     // disclosed, never presented as a complete known total.
     const missingInHistory = inputs.unpricedTruncated ||
       missingShareTimestamps.some((t) => t >= fromMs);
-    windowsSection = missingInHistory
-      ? partialSection(views, [makeUnknown("share", "insufficient_evidence")], sectionOpts())
+    const historyUnknowns = [
+      ...(missingInHistory ? [makeUnknown("share", "insufficient_evidence")] : []),
+      ...(inputs.residualsTruncated
+        ? [makeUnknown("observations", "insufficient_evidence")] : []),
+    ];
+    windowsSection = historyUnknowns.length > 0
+      ? partialSection(views, historyUnknowns, sectionOpts())
       : knownSection(views, sectionOpts());
   }
 

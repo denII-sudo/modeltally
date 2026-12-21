@@ -850,3 +850,23 @@ describe("F5/F2 acceptance fixes (round 3)", () => {
     }
   });
 });
+
+describe("bounded outcome reads", () => {
+  test("outcome read bound is disclosed as partial, never a silent drop", async () => {
+    const root = tmpRoot();
+    const sidecarPath = join(root, "sidecar.db");
+    seedMain(sidecarPath);
+    const { started, readPort } = await startForms(sidecarPath, { limits: { outcomes: 2 } });
+    try {
+      const card = await getJson(started.origin, "/api/v1/models/opencode-go/model-a");
+      assert.equal(card.status, 200);
+      assert.equal(card.env.data.recommendation.completeness, "partial");
+      assert.ok(card.env.data.recommendation.unknown.some((u: any) => u.code === "outcomes"));
+      assert.equal(card.env.data.perDeviceOutcomes.completeness, "partial");
+      assert.equal(card.env.coverage.complete, false);
+    } finally {
+      await started.close();
+      readPort.close();
+    }
+  });
+});

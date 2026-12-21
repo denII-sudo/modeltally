@@ -329,6 +329,7 @@ describe("F4/F3 acceptance fixes (round 3)", () => {
       unpricedFacts: [],
       unpricedTruncated: false,
       residuals: [],
+      residualsTruncated: false,
       deviceId: DEVICE,
     }, { kind: "ok", asOfMs: NOW });
     assert.equal(env.data?.episodes.data?.length, 0);
@@ -989,6 +990,14 @@ describe("F4/F3 acceptance fixes (round 3)", () => {
           factorScaled: 10_000,
           when: { op: "eq", field: "contextTokens", value: 100_000 },
         });
+        // Conditional target against a conflicting unconditional rule:
+        // the target's applicability is unknown, so conflict stays
+        // unknown for both (never a certain true).
+        rule("rule-m9-cond", "model-m9", {
+          factorScaled: 10_000,
+          when: { op: "eq", field: "contextTokens", value: 100_000 },
+        });
+        rule("rule-m9-plain", "model-m9", { factorScaled: 20_000 });
       });
     } finally {
       opened.database.close();
@@ -1013,6 +1022,8 @@ describe("F4/F3 acceptance fixes (round 3)", () => {
       assert.equal(early.get("rule-m6-a")?.conflict, false);
       assert.equal(early.get("rule-m6-b")?.conflict, false);
       assert.equal(early.get("rule-m8-lone")?.conflict, null);
+      assert.equal(early.get("rule-m9-cond")?.conflict, null);
+      assert.equal(early.get("rule-m9-plain")?.conflict, null);
       assert.equal(early.get("rule-m7-a")?.conflict, true);
       assert.equal(early.get("rule-m7-b")?.conflict, true);
       const late = await at(T0 + 20 * DAY);
@@ -1098,5 +1109,37 @@ describe("F4/F3 acceptance fixes (round 3)", () => {
     } finally {
       limited.close();
     }
+  });
+
+  test("truncated residual history never claims a derived grid and is disclosed", async () => {
+    const { buildPlan } = await import("../../packages/forms/src/f4.js");
+    const env = buildPlan(NOW, {
+      facts: [],
+      snapshots: [],
+      plans: [],
+      invalidPlanVersionIds: [],
+      invalidPriceVersionIds: [],
+      invalidKindVersionIds: [],
+      unpricedFacts: [],
+      unpricedTruncated: false,
+      residuals: [{
+        accountScope: "opencode-go",
+        windowKey: "monthly",
+        observationId: "01ARZ3NDEKTSV4RRFFQ69G5FAV",
+        observedAtMs: NOW - 1000,
+        kind: "observed",
+        status: "ok",
+        percentScaled: 42_000_000n,
+        payloadPercent: undefined,
+        resetsAtMs: NOW + DAY,
+      }],
+      residualsTruncated: true,
+      deviceId: DEVICE,
+    }, { kind: "ok", asOfMs: NOW });
+    // A usable reset exists, but truncation means another may be missing:
+    // no derived grid is claimed and the section says what is unknown.
+    assert.equal(env.data?.windows.completeness, "partial");
+    assert.ok(env.data?.windows.unknown?.some((u) => u.code === "observations"));
+    assert.equal(env.data?.windows.data?.[0]?.basis, "all_history_no_plan");
   });
 });
