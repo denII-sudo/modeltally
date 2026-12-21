@@ -22,7 +22,12 @@ import { runIngest } from "../core/ingest.js";
 import { runPricing } from "../core/pricing-run.js";
 import { summarizeUnknownLines } from "../core/pricing.js";
 import { diffSnapshots, isSnapshotStale } from "../core/catalog.js";
-import { buildTariffReport } from "../core/tariff-report.js";
+import { buildTariffReportFromInputs } from "../core/tariff-report-read.js";
+import {
+  buildReportWindowSpecs,
+  mondayAnchorMs,
+  resolveReportTier,
+} from "../core/report-read.js";
 import { validateImportedTariffRule } from "../core/tariff-rules.js";
 import {
   policyForProvider,
@@ -49,7 +54,7 @@ import {
   tightestWindow,
   windowPace,
 } from "../core/plan.js";
-import { latestPlanVersionAt, windowInterval, type WindowSpec } from "../domain/plans.js";
+import { windowInterval } from "../domain/plans.js";
 import {
   buildExportEnvelope,
   verifyExportEnvelope,
@@ -67,35 +72,41 @@ import type {
   UserMessageFact,
   UserMessageFactInput,
 } from "../core/ports.js";
+import { serveFormsCommand } from "../../packages/forms/src/serve.js";
+import {
+  parseArtifactFlagValue, validateArtifactSelections,
+  type ArtifactSelection,
+} from "../../packages/forms/src/transfer.js";
 
 interface Args {
   readonly positionals: string[];
   readonly flags: Map<string, string | true>;
+  readonly flagOccurrences: readonly (readonly [string, string | true])[];
 }
 
 function parseArgs(argv: string[]): Args {
   const positionals: string[] = [];
-  const flags = new Map<string, string | true>();
+  const flagOccurrences: [string, string | true][] = [];
   for (let i = 0; i < argv.length; i++) {
     const arg = argv[i] as string;
     if (arg.startsWith("--")) {
       const eq = arg.indexOf("=");
       if (eq > 2) {
-        flags.set(arg.slice(2, eq), arg.slice(eq + 1));
+        flagOccurrences.push([arg.slice(2, eq), arg.slice(eq + 1)]);
       } else {
         const next = argv[i + 1];
         if (next !== undefined && !next.startsWith("--")) {
-          flags.set(arg.slice(2), next);
+          flagOccurrences.push([arg.slice(2), next]);
           i++;
         } else {
-          flags.set(arg.slice(2), true);
+          flagOccurrences.push([arg.slice(2), true]);
         }
       }
     } else {
       positionals.push(arg);
     }
   }
-  return { positionals, flags };
+  return { positionals, flags: new Map(flagOccurrences), flagOccurrences };
 }
 
 function flag(args: Args, name: string): string | undefined {
@@ -563,13 +574,6 @@ function runSignalsCompute(
   });
 }
 
-function mondayAnchorMs(atMs: number): number {
-  const d = new Date(atMs);
-  const day = d.getUTCDay();
-  const diff = (day + 6) % 7;
-  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() - diff);
-}
-
 const USAGE = `modeltally — usage accounting for OpenCode (phase 0)
 
 Commands:
@@ -596,6 +600,7 @@ Commands:
   recommend [--task-class C] [--manual-only] [--host-models provider/model,...]
   signals compute [--dry-run]  (automatic outcome signals; dry-run previews without writing)
   export --out F | import --file F
+  forms serve --sidecar PATH --db PATH [--port N] [--transfer ID=PATH]... [--report ID=PATH]...  (read-only local web forms; --db is the OpenCode source DB; port 0 = OS-assigned; stop with Ctrl+C)
   backup --out F.db
   delete-all --confirm
   version
@@ -665,6 +670,96 @@ async function main(): Promise<void> {
       opened.database.close();
     }
     return;
+  }
+
+  // The whole `forms` group is handled (and rejected) before
+  // openCli: a typo'd subcommand must never create/open a sidecar.
+  if (command === "forms" && sub !== "serve") {
+    fail("forms: expected subcommand `serve` (forms serve --sidecar PATH --db PATH)");
+  }
+
+  if (command === "forms" && sub === "serve") {
+    // Validate the single argv parse before reading config or opening a DB.
+    if (args.positionals.length !== 2) fail("forms serve: unexpected argument");
+    const singletons = new Set(["config", "sidecar", "db", "port"]);
+    const seen = new Set<string>();
+    const artifactSelections: ArtifactSelection[] = [];
+    let port = 0;
+    for (const [name, value] of args.flagOccurrences) {
+      const artifact = name === "transfer" || name === "report";
+      if (!artifact && !singletons.has(name)) fail("forms serve: unknown flag");
+      if (value === true || value === "") fail(`forms serve: --${name} requires a value`);
+      if (!artifact) {
+        if (seen.has(name)) fail("forms serve: duplicate flag");
+        seen.add(name);
+      }
+      if (name === "port") {
+        port = Number(value);
+        if (!/^\d+$/.test(value) || port > 65535) {
+          fail("forms serve: --port must be a decimal integer in [0, 65535]");
+        }
+      }
+      if (artifact) {
+        try {
+          artifactSelections.push(parseArtifactFlagValue(name === "transfer" ? "envelope" : "report", value));
+        } catch (err) {
+          fail(err instanceof Error ? err.message : "forms serve: invalid artifact selection");
+        }
+      }
+    }
+    try {
+      validateArtifactSelections(artifactSelections);
+    } catch (err) {
+      fail(err instanceof Error ? err.message : "forms serve: invalid artifact selection");
+    }
+    // Config errors on this launch path stay generic: inner
+    // messages can embed config values and must not reach logs.
+    let formsConfig: ReturnType<typeof loadConfig>;
+    try {
+      formsConfig = loadConfig(
+        flag(args, "config") || process.env["MODELTALLY_CONFIG"],
+      );
+    } catch {
+      fail("forms serve: invalid config");
+    }
+    const explicitDb = flag(args, "db") ?? formsConfig.paths?.opencodeDb ?? undefined;
+    const resolvedForms = resolvePaths({
+      ...(explicitDb !== undefined ? { explicitDbPath: explicitDb } : {}),
+      ...(flag(args, "sidecar") !== undefined
+        ? { explicitSidecarPath: flag(args, "sidecar") }
+        : formsConfig.paths?.sidecarDb != null
+          ? { explicitSidecarPath: formsConfig.paths.sidecarDb }
+          : {}),
+      env: process.env,
+      homeDir: homedir(),
+      cwd: process.cwd(),
+      exists: existsSync,
+    });
+    const sourcePath = explicitDb ?? resolvedForms.sourceDbPath;
+    // (artifactSelections parsed above, before config I/O; paths
+    // stay in launch configuration only — never in DTOs/logs.)
+    await serveFormsCommand({
+      sidecarPath: resolvedForms.sidecarDbPath,
+      ...(sourcePath !== undefined ? { sourcePath } : {}),
+      sourceConfigured: sourcePath !== undefined,
+      port,
+      ...(formsConfig.identity !== undefined ? { identityRaw: formsConfig.identity } : {}),
+      ...(formsConfig.retention !== undefined ? { retention: formsConfig.retention } : {}),
+      ...(formsConfig.privacy !== undefined ? { privacy: formsConfig.privacy } : {}),
+      ...(artifactSelections.length > 0 ? { artifactSelections } : {}),
+    });
+    return;
+  }
+
+  // Unknown commands are rejected BEFORE openCli: a typo must
+  // never create/open a sidecar as a side effect of failing.
+  const KNOWN_COMMANDS = new Set([
+    "doctor", "ingest", "catalog", "price", "tariff", "plan", "sync",
+    "reconcile", "report", "compare", "signals", "journal", "outcome",
+    "recommend", "backup", "delete-all", "import", "export",
+  ]);
+  if (!KNOWN_COMMANDS.has(command)) {
+    fail("unknown command");
   }
 
   const { opened, deviceId, sourceDbPath, config, staleMs } = openCli(args);
@@ -778,43 +873,11 @@ async function main(): Promise<void> {
       const data = opened.database.transaction((tx) =>
         opened.store.tariffReportInputs(tx, revisionId as string, asOfMs),
       );
-      const visibleFacts = data.facts.filter((fact) =>
-        (clock === "accepted" ? fact.acceptedAtMs : fact.recordedAtMs) <= asOfMs);
-      const usage =
-        visibleFacts.some((f) => f.basis !== "no_usage")
-          ? ("positive" as const)
-          : visibleFacts.length > 0
-            ? ("none" as const)
-            : ("unknown" as const);
-      const nums = <T,>(values: readonly (T | undefined)[]): T[] =>
-        values.filter((v): v is T => v !== undefined);
-      const before = nums(data.boundary.map((b) => b.observedBeforeMs));
-      const after = nums(data.boundary.map((b) => b.observedAfterMs));
-      const official = nums(data.boundary.filter((b) => b.method === "official")
-        .map((b) => b.claimedEffectiveAtMs));
-      const officialDates = nums(data.boundary.filter((b) => b.method === "official")
-        .map((b) => b.claimedEffectiveDate));
-      const clockQualities = data.boundary.flatMap((b) => b.clockQualities);
-      const report = buildTariffReport({
+      const report = buildTariffReportFromInputs({
         revisionId: revisionId as string,
         asOfMs,
         clock,
-        facts: data.facts.map((f) => ({ ...f, id: f.factId })),
-        boundary: {
-          ...(before.length > 0 ? { observedBeforeMs: Math.max(...before) } : {}),
-          ...(after.length > 0 ? { observedAfterMs: Math.min(...after) } : {}),
-          ...(official.length > 0 ? { officialExactMs: official } : {}),
-          ...(officialDates.length > 0 ? { officialDates } : {}),
-          ...(data.launch !== undefined ? { launch: data.launch } : {}),
-          modelUsedInInterval: usage === "positive",
-          // A confirmed client refresh supplies a scoped launch fallback.
-          // Without it or an official date, local brackets alone are insufficient.
-          hiddenChangesPossible: official.length === 0 && officialDates.length === 0 &&
-            !(data.launch?.covered && data.launch.refreshConfirmed),
-          clockReliable: clockQualities.every((quality) => quality === "reliable"),
-          allowMidpoint: false,
-        },
-        usage,
+        inputs: data,
         ...(callTimeMs !== undefined ? { callTimeMs } : {}),
       });
       print(report);
@@ -1124,12 +1187,9 @@ async function main(): Promise<void> {
       // Latest plan version effective now for the Go provider:
       // report denominators/reconcile are Go-scoped, so another
       // provider's more recent plan must never supply the tier.
-      const version: Plan["versions"][number] | undefined = latestPlanVersionAt(
-        data.plans.filter((p) => p.providerId === "opencode-go"),
-        now,
-      )?.version;
-      const tierAssumed = flag(args, "tier") === undefined && version === undefined;
-      const tier = flag(args, "tier") ?? version?.tierKey ?? "go";
+      const { tier, tierAssumed, version } = resolveReportTier(
+        data.plans, flag(args, "tier"), now,
+      );
       const coverage: Coverage = {
         devicesIncluded: [...new Set(data.facts.map((fact) => fact.deviceId))].sort(),
         complete: hasFlag(args, "coverage-complete"),
@@ -1163,32 +1223,13 @@ async function main(): Promise<void> {
 
       // Window specs: stored plan wins; otherwise derive grids from
       // provider resetsAt (labelled); otherwise all-history (labelled).
-      const resetsOf = (key: string) =>
-        provider?.windows.find((w) => w.key === key)?.resetsAtMs;
-      let specs: readonly WindowSpec[];
-      let basis: string;
-      if (version !== undefined && version.windows.length > 0) {
-        specs = version.windows;
-        basis = "plan";
-      } else if (provider !== undefined) {
-        specs = [
-          { key: "rolling", kind: "fixed", lengthMs: 5 * 3600_000, anchorMs: resetsOf("rolling") ?? now, capPercent: 20 },
-          { key: "weekly", kind: "fixed", lengthMs: 7 * 24 * 3600_000, anchorMs: resetsOf("weekly") ?? mondayAnchorMs(now), capPercent: 50 },
-          { key: "monthly", kind: "calendarMonthly", anchorMs: resetsOf("monthly") ?? now, capPercent: 100 },
-        ];
-        basis = "derived_from_provider_resetsAt";
-      } else {
-        specs = [{ key: "monthly", kind: "calendarMonthly", anchorMs: now, capPercent: 100 }];
-        basis = "all_history_no_plan";
-      }
-      // Rolling grid anchored at the provider's actual rolling reset
-      // when known (plan-set time is not a provider window boundary).
-      const rollingReset = resetsOf("rolling");
-      if (rollingReset !== undefined) {
-        specs = specs.map((s) =>
-          s.key === "rolling" ? { ...s, anchorMs: rollingReset } : s,
-        );
-      }
+      const resetsByKey: Record<string, number | undefined> = {};
+      for (const w of provider?.windows ?? []) resetsByKey[w.key] = w.resetsAtMs;
+      const { specs, basis } = buildReportWindowSpecs({
+        version, resetsByKey,
+        hasProviderSnapshot: provider !== undefined,
+        nowMs: now,
+      });
 
       const computedByWindow: Record<string, bigint> = {};
       const windowRows: Array<Record<string, unknown>> = [];
@@ -1690,7 +1731,7 @@ async function main(): Promise<void> {
       return;
     }
 
-    fail(`unknown command: ${command} (doctor|ingest|catalog|price|plan|reconcile|report|sync|compare|signals|export|import|backup|delete-all|journal|outcome|recommend)`);
+    fail(`unknown command: ${command} (doctor|ingest|catalog|price|plan|reconcile|report|sync|compare|signals|export|import|backup|delete-all|journal|outcome|recommend|forms)`);
   } finally {
     opened.database.close();
   }

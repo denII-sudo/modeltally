@@ -197,15 +197,6 @@ function planVersionForFact(
   return undefined;
 }
 
-/** Tier key for a fact: its attributed plan version wins over the caller default. */
-function tierKeyForFact(
-  fact: ShareFact,
-  plans: readonly Plan[] | undefined,
-  fallbackTierKey: string,
-): string {
-  return planVersionForFact(fact, plans)?.tierKey ?? fallbackTierKey;
-}
-
 /**
  * Quota share of one fact against an explicit denominator. Same
  * guards as factQuotaShareScaled: fallback estimates never feed
@@ -229,6 +220,98 @@ function shareWithDenominator(
   return quotaSharePercentScaled(fact.exactScaledUsd, denominatorUsdMicros);
 }
 
+/**
+ * Fact denominator resolution, shared by quota shares (here) and
+ * read-only presentations (forms plan denominators): ONE rule set,
+ * never two copies. `excluded` facts never enter quota at all (no
+ * share, no row); `missing` facts are quota-relevant but no usable
+ * denominator was applied. A recorded episode override always wins
+ * over the catalog — including when it is unusable (0): falling
+ * through to the catalog then would display a denominator the
+ * share never used.
+ */
+export type FactDenominatorResolution =
+  | {
+      readonly kind: "excluded";
+      readonly tierKey: string;
+      readonly version?: PlanVersion;
+    }
+  | {
+      readonly kind: "missing";
+      readonly tierKey: string;
+      readonly version?: PlanVersion;
+      readonly snapshot?: CatalogSnapshot;
+    }
+  | {
+      readonly kind: "episode_override";
+      readonly tierKey: string;
+      readonly version: PlanVersion;
+      readonly snapshot: CatalogSnapshot;
+      readonly denominatorUsdMicros: bigint;
+    }
+  | {
+      readonly kind: "catalog_snapshot";
+      readonly tierKey: string;
+      readonly version?: PlanVersion;
+      readonly snapshot: CatalogSnapshot;
+      readonly denominatorUsdMicros: bigint;
+    };
+
+export function resolveFactDenominator(
+  fact: ShareFact,
+  snapshots: readonly CatalogSnapshot[],
+  tierKey: string,
+  plans?: readonly Plan[],
+): FactDenominatorResolution {
+  const version = planVersionForFact(fact, plans);
+  const resolvedTier = version?.tierKey ?? tierKey;
+  // Partial known sums and fallback estimates never enter quota,
+  // whatever snapshot priced them.
+  if (fact.completeness === "partial") {
+    return { kind: "excluded", tierKey: resolvedTier, version };
+  }
+  if (fact.providerId === undefined || fact.modelId === undefined) {
+    return { kind: "excluded", tierKey: resolvedTier, version };
+  }
+  if (fact.pricingBasis === "fallback_assumption") {
+    return { kind: "excluded", tierKey: resolvedTier, version };
+  }
+  // No silent snapshot substitution: the fact's own snapshot must be
+  // present, and only Go-source facts carry quota denominators.
+  const snapshot = snapshots.find((s) => s.id === fact.snapshotId);
+  if (snapshot === undefined || snapshot.sourceKind !== "go") {
+    return {
+      kind: "missing", tierKey: resolvedTier, version,
+      ...(snapshot !== undefined ? { snapshot } : {}),
+    };
+  }
+  // Denominator resolution: the attributed episode's operator-recorded
+  // denominator for this model wins (trial tiers the catalog does not
+  // publish); otherwise the catalog denominator for the episode tier.
+  const override =
+    version?.denominatorsByModelUsdMicros?.[fact.modelId as string];
+  if (override !== undefined) {
+    return override > 0n && version !== undefined
+      ? {
+          kind: "episode_override", tierKey: resolvedTier, version,
+          snapshot, denominatorUsdMicros: override,
+        }
+      : { kind: "missing", tierKey: resolvedTier, version, snapshot };
+  }
+  const model = resolveCatalogModel(
+    snapshot,
+    catalogProviderIdFor(fact.providerId),
+    fact.modelId,
+  );
+  const usage = model?.goMonthlyUsageUsdMicros?.[resolvedTier];
+  return usage !== undefined && usage > 0n
+    ? {
+        kind: "catalog_snapshot", tierKey: resolvedTier, version,
+        snapshot, denominatorUsdMicros: usage,
+      }
+    : { kind: "missing", tierKey: resolvedTier, version, snapshot };
+}
+
 /** Monthly-allowance share (percent scaled by 1e6) of one priced fact. */
 export function factQuotaShareScaled(
   fact: ShareFact,
@@ -236,32 +319,16 @@ export function factQuotaShareScaled(
   tierKey: string,
   plans?: readonly Plan[],
 ): bigint | undefined {
-  // Partial known sums never enter quota, whatever the denominator.
+  // Partial known sums never enter quota (narrows exactScaledUsd).
   if (fact.completeness === "partial") return undefined;
-  if (fact.providerId === undefined || fact.modelId === undefined) return undefined;
-  // Fallback estimates never contribute to quota share, whatever
-  // snapshot priced them.
-  if (fact.pricingBasis === "fallback_assumption") return undefined;
-  // No silent snapshot substitution: the fact's own snapshot must be
-  // present, and only Go-source facts carry quota denominators.
-  const snapshot = snapshots.find((s) => s.id === fact.snapshotId);
-  if (snapshot === undefined || snapshot.sourceKind !== "go") return undefined;
-  const model = resolveCatalogModel(
-    snapshot,
-    catalogProviderIdFor(fact.providerId),
-    fact.modelId,
+  const resolution = resolveFactDenominator(fact, snapshots, tierKey, plans);
+  if (resolution.kind !== "episode_override" &&
+      resolution.kind !== "catalog_snapshot") {
+    return undefined;
+  }
+  return quotaSharePercentScaled(
+    fact.exactScaledUsd, resolution.denominatorUsdMicros,
   );
-  // Denominator resolution: the attributed episode's operator-recorded
-  // denominator for this model wins (trial tiers the catalog does not
-  // publish); otherwise the catalog denominator for the episode tier.
-  const version = planVersionForFact(fact, plans);
-  const override =
-    version?.denominatorsByModelUsdMicros?.[fact.modelId as string];
-  const denominator =
-    override ??
-    model?.goMonthlyUsageUsdMicros?.[tierKeyForFact(fact, plans, tierKey)];
-  if (denominator === undefined || denominator <= 0n) return undefined;
-  return quotaSharePercentScaled(fact.exactScaledUsd, denominator);
 }
 
 /**

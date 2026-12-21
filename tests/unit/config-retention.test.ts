@@ -42,5 +42,11 @@ describe("retention config validation", () => {
     assert.throws(() => loadConfig(configFile('{"retention":{"other":1}}')),
       /unknown key other/);
     assert.throws(() => loadConfig(configFile('{"retention":[]}')), /must be an object/);
+    // The config path itself is never echoed in the error.
+    const path = configFile('{"retention":{"payloadMaxBytes":0}}');
+    assert.throws(
+      () => loadConfig(path),
+      (err: unknown) => err instanceof Error && !err.message.includes(path),
+    );
   });
 });

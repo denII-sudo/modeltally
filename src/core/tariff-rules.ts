@@ -207,7 +207,7 @@ function parseValue(text: string | undefined): ParsedRuleValue {
   };
 }
 
-function applicable(rule: RuleAssertionInput, atMs: number): boolean {
+export function tariffRuleEffectiveAt(rule: RuleAssertionInput, atMs: number): boolean {
   if (rule.effectiveFromMs !== undefined && atMs < rule.effectiveFromMs) return false;
   if (rule.effectiveToMs !== undefined && atMs >= rule.effectiveToMs) return false;
   return true;
@@ -255,7 +255,7 @@ export function resolveTariffRuleFactorAt(input: {
   const overrides = new Map<string, TariffRateOverride>();
   for (const row of input.rules) {
     if ((row.status !== undefined && row.status !== "active") ||
-        row.category !== "multiplier" || !applicable(row, input.atMs)) continue;
+        row.category !== "multiplier" || !tariffRuleEffectiveAt(row, input.atMs)) continue;
     let scope: ReturnType<typeof parseScope>;
     try {
       scope = parseScope(row.scopeJson);

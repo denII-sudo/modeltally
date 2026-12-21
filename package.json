@@ -10,6 +10,8 @@
   },
   "files": [
     "dist/src",
+    "dist/packages/forms",
+    "packages/forms/dist",
     "README.md",
     "LICENSE",
     "config/modeltally.example.jsonc"
@@ -18,12 +20,14 @@
     "node": ">=26 <27"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.json && npm run build:forms-client",
+    "build:forms-client": "vite build --config packages/forms/vite.config.ts",
     "typecheck": "tsc --noEmit -p tsconfig.json",
-    "lint": "eslint src tests packages/opencode-plugin/src",
-    "test": "tsc -p tsconfig.json && node --test dist/tests/",
-    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:plugin-compiled",
+    "lint": "eslint src tests packages/opencode-plugin/src packages/forms/src packages/forms/client packages/forms/vite.config.ts",
+    "test": "tsc -p tsconfig.json && npm run build:forms-client && node --test dist/tests/",
+    "verify": "npm run typecheck && npm run lint && npm run test && npm run build && npm run verify:plugin-compiled && npm run verify:forms",
     "verify:plugin-compiled": "node scripts/verify-plugin-compiled.mjs",
+    "verify:forms": "node scripts/smoke-forms.mjs",
     "diagnose:pill": "node scripts/diagnose-pill.mjs"
   },
   "devDependencies": {

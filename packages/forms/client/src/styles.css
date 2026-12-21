@@ -1,0 +1,37 @@
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Segoe UI", sans-serif;
+  line-height: 1.45;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.layout { display: flex; min-height: 100vh; }
+nav.primary {
+  flex: 0 0 13rem;
+  border-right: 1px solid GrayText;
+  padding: 1rem;
+}
+nav.primary ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+nav.primary a {
+  display: block;
+  padding: 0.35rem 0.5rem;
+  border-radius: 0.25rem;
+  color: inherit;
+}
+nav.primary a[aria-current="page"] { font-weight: 700; text-decoration: underline; }
+main { flex: 1 1 auto; padding: 1rem 1.5rem; min-width: 0; }
+a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
+main:focus-visible {
+  outline: 3px solid Highlight;
+  outline-offset: 2px;
+}
+table { border-collapse: collapse; margin: 0.75rem 0 1.25rem; }
+caption { text-align: left; font-weight: 700; padding-bottom: 0.35rem; }
+th, td { border: 1px solid GrayText; padding: 0.3rem 0.6rem; text-align: left; vertical-align: top; }
+.state-box { border: 1px solid GrayText; border-radius: 0.35rem; padding: 0.75rem 1rem; margin: 1rem 0; }
+code { overflow-wrap: anywhere; }
+dt { font-weight: 700; margin-top: 0.6rem; }
+dd { margin: 0.15rem 0 0.4rem; }
+form.filters { display: flex; flex-wrap: wrap; gap: 0.75rem; align-items: end; margin: 1rem 0; }
+form.filters label { display: grid; gap: 0.2rem; }
+.badge { display: inline-block; border: 1px solid GrayText; border-radius: 999px; padding: 0.05rem 0.5rem; margin-right: 0.35rem; }

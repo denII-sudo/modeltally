@@ -1,7 +1,7 @@
 {
   "compilerOptions": {
     "target": "ES2023",
-    "lib": ["ES2023"],
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
     "module": "NodeNext",
     "moduleResolution": "NodeNext",
     "rootDir": ".",
@@ -15,6 +15,7 @@
     "declaration": true,
     "sourceMap": true,
     "jsx": "preserve",
+    "jsxImportSource": "solid-js",
     "skipLibCheck": true
   },
   "include": [
@@ -23,6 +24,10 @@
     "packages/opencode-plugin/src/**/*.ts",
     "packages/opencode-plugin/src/**/*.tsx",
     "packages/pill/src/**/*.ts",
-    "packages/opencode-plugin/vite.gui.config.ts"
+    "packages/opencode-plugin/vite.gui.config.ts",
+    "packages/forms/src/**/*.ts",
+    "packages/forms/client/src/**/*.ts",
+    "packages/forms/client/src/**/*.tsx",
+    "packages/forms/vite.config.ts"
   ]
 }

@@ -30,6 +30,14 @@ export interface ModeltallyConfig {
   readonly providerAliases?: Readonly<Record<string, string>>;
   /** Privacy eligibility policy for recommend (per-group levels). */
   readonly privacy?: PrivacyPolicyConfig;
+  /**
+   * Local-only identity labels (design §7.2). Kept raw here: the
+   * forms projection validates it (version, closed keys, existing
+   * planVersionId matches) and an invalid section is ignored with a
+   * safe notice instead of failing every command. Labels never
+   * enter the sidecar or an export.
+   */
+  readonly identity?: unknown;
   /** Payload retention; omitted fields keep the core defaults. */
   readonly retention?: {
     readonly payloadMaxBytes?: number;
@@ -82,7 +90,8 @@ export function parseConfigText(text: string): ModeltallyConfig {
 export function loadConfig(path: string | undefined): ModeltallyConfig {
   if (path === undefined) return {};
   if (!existsSync(path)) {
-    throw new Error(`config: file not found: ${path}`);
+    // Generic message: never echo the config path into stderr/logs.
+    throw new Error("config: file not found");
   }
   try {
     const parsed = parseConfigText(readFileSync(path, "utf8")) as ModeltallyConfig & { privacy?: unknown };
@@ -113,8 +122,10 @@ export function loadConfig(path: string | undefined): ModeltallyConfig {
     }
     return parsed;
   } catch (err) {
+    // Never echo the config path; inner validation messages are ours.
+    // (forms serve additionally maps these to one generic line.)
     throw new Error(
-      `config: cannot parse ${path}: ${err instanceof Error ? err.message : String(err)}`,
+      `config: cannot parse: ${err instanceof Error ? err.message : String(err)}`,
     );
   }
 }

@@ -1,7 +1,9 @@
 # ModelTally user forms: design and task statement
 
-> **Status on 2026-12-20.** Design only. No code is implemented by this
-> document. Current status and queue: [audit-improvements-log.md](audit-improvements-log.md).
+> **Status on 2026-12-21.** Implemented (foundation through F6 and the
+> hardening pass, slices 1–6 of §5.1) on `feat/forms-v1`; this document
+> remains the normative contract. Current status and queue:
+> [audit-improvements-log.md](audit-improvements-log.md).
 
 Scope: the user-facing forms ModelTally needs beyond the composer pill, what
 data each form may actually show today, and the DTO contract every surface
@@ -102,7 +104,7 @@ aggregate. `src/core/privacy.ts` wraps groups with privacy classification
 attribute today; missing attributes are listed,
 training true yields `TRN` even without a retention value, other unknown
 axes yield `UNK`), the
-applied level (advise/shadow/deny), the policy source, demotion reasons, the
+applied level (advise/shadow/deny), the policy source, the
 snapshot used, `limitedRegions`, and `hostAllowed` when a host catalog was
 supplied. Models outside the host catalog move to `deniedGroups` with
 `status: "denied"` and `hostRestriction: "not_in_host_catalog"`. This is a
@@ -209,6 +211,11 @@ a source schema check also uses a read-only open.
 GET must not initialize a database, ingest, evict payloads, refresh quotas,
 resolve credentials, call a CLI command or contact another server. Reuse
 pure/read-side helpers, not the CLI's dispatch or plugin status/RPC handler.
+Database files themselves are read-only (bytes and mtime unchanged, no
+`.journal` and no new database file). One SQLite layer fact is accepted
+honestly: a read-only open of an existing WAL database may create or leave
+`-shm`/`-wal` recovery files; that is not a data write and is the only
+directory change a read may cause.
 Standalone v1 scope (confirmed in issue #39): there is no live or passive
 quota indicator or `host-limits` input in standalone v1; F1 reads persisted
 residual observations only for observed usage. A future adapter must not use
@@ -326,10 +333,16 @@ the dated models/plan/rules/tariff projections; `stored`, `inEffect`,
 `superseded`, `conflict`, `category`, `provider`, `model` for `#/rules`;
 `section` and typed `id` for `#/status` and `#/transfer`). The server
 validates selectors, bounds, identifiers, clocks and combinations
-independently. Malformed encodings, unknown/repeated keys and invalid
-values get a generic invalid-filter state. Never reflect raw hash text into
-the DOM, links, messages or commands; render filters from known controls or
-validated values only.
+independently and remains the authority. Client and server share
+one dependency-free rule module (`selector-rules.ts`) for value
+shapes (timestamps, page cursors, spend bounds incl. the default
+`to` = read time, tokens); the client's clock only approximates
+that default for far-future bounds. Malformed encodings,
+unknown/repeated keys and invalid values get a generic
+invalid-filter state, and a view must not re-render filter fields
+prefilled from values the server rejected. Never reflect raw hash
+text into the DOM, links, messages or commands; render filters
+from known controls or validated values only.
 
 Open links directly and use the same route parser on initial load and
 `hashchange`, including Back/Forward. User navigation or an applied filter
@@ -370,7 +383,9 @@ and coverage of recorded usage through a chosen date.
 
 - Standalone v1 reads persisted `residual_observation` + `residual_window`
   (scope, used percent, reset, source status, observed time): show the latest
-  observation at its stored timestamp and keep history separately. Any
+  `observed` record per scope at its stored timestamp. Estimates do not
+  replace observations or feed quota reconciliation; F5 shows recorded
+  kinds in the diagnostic timeline. Any
   remaining bound is for that observation. `residual_window.status` is a
   free-form source string (`ok` in current data); the DTO maps only a
   recognized safe code and treats missing/unknown text as unknown status,
@@ -474,9 +489,13 @@ alongside clearly marked current host status and recommendation evidence.
   passing the set to consensus (the core's current view ranks by
   `last_seen_at`, not an as-of cutoff). Show group, missing attributes,
   limited-region flag, provenance, the applied level (`advise`/`shadow`/
-  `deny`), its policy source and any demotion reasons. Any applied level
+  `deny`) and its policy source (demotion reasons live only on the
+current recommendation, never in this dated section). Any applied level
   uses today's policy, labelled as such; built-in `UNK` is `deny`, though
-  owner policy may differ. Missing attributes never imply permission.
+  owner policy may differ. Explicit and default owner layers both
+  surface as `policySource: "owner"`; a `most_numerous` inference is
+  not an owner declaration for the model and surfaces as `"unknown"`.
+  Missing attributes never imply permission.
 - Host-allowed: true / false (`not_in_host_catalog`) / unreported. Show
   it first, independently of price or outcome rows, only from the same
   server's actual host catalog for the applicable context. Standalone v1
@@ -537,7 +556,9 @@ least a factor or non-empty overrides). Unknown formats show safe metadata
 and an `unknown` value, never raw JSON. Use `boundary_evidence` and the
 tariff report label for an affected revision; do not show internal interval
 evidence verbatim. Equal-authority conflicting values make the resolved
-value `unknown`.
+value `unknown`. A replacement must be active, accepted by `asOf` and
+effective then; omitted bounds are open. Where scope or a predicate
+makes supersession depend on pricing context, show `unknown`.
 
 **Sections.** Filterable list; rule detail rendered as labelled fields
 (scope as a definition list, value as typed rows); supersession/correction
@@ -614,8 +635,13 @@ subscription card names provider, tier and episode; account scope is an
   only for a locally declared association.
 
 **States.** *Empty*: no recorded plan → use `derived_from_provider_resetsAt`
-only with a stored usable reset, labeling any assumed grid inputs; otherwise
-show `all_history_no_plan` for computed aggregation, with no reset or pace.
+only with a stored usable reset — an observation available at the
+selected `asOf` (`observedAtMs <= asOf`) whose reset is still ahead of
+`asOf` (`resetsAtMs > asOf`); an expired reset is historical evidence
+at most, never a live countdown — labeling any assumed grid inputs;
+otherwise show `all_history_no_plan` for computed aggregation, with no
+reset or pace. Each derived row references the observation that
+supplied its reset.
 *Partial*: missing denominator means unknown share for that model; no
 provider observation means no observed usage, even when computed usage is
 available. *Stale*: show residual observation age and omit expired live
@@ -654,16 +680,26 @@ with captions; "estimated" always a word, not a color.
   associate observations to subscriptions merely by `account_scope`.
 - Catalog: snapshots with source kind, fetched/last seen, stored counts,
   trusted/archived (trust marker from `meta`, not exported), stale flags.
-- Ingest: last state update, last full resync, cursor, watermark, and
-  allowlisted change flags. There is no complete run history.
+  An existing snapshot with an unsupported stored source kind is omitted
+  from the partial list; requesting its detail gives `unknown` with
+  `invalid_data`. HTTP 404 means the selected snapshot does not exist.
+- Ingest: last state update, last full resync, cursor, watermark.
+  Change flags are not stored (`change_json` is a source fingerprint,
+  not a flag set) and are never projected: the field is omitted,
+  not faked. There is no complete run history.
 - Observations/interpretations: timeline with kind, status, completeness,
   HTTP status, inventory/prices/attributes completeness; payload availability
   and retention expiry, never contents.
 - Retention: payload max size, TTL/budget/expiry, raw-data days,
   committed observer marker cap. Distinguish missing, evicted and never
   retained bytes only where the stored state can support the distinction.
+  Current storage does not record an eviction marker: retention removes
+  the blob and clears its link, and imports can contain only metadata.
+  Both cases show `missing`; an expiry timestamp alone does not prove eviction.
 - Launches: run id, anchor/source, refresh status, heartbeat, closed or not,
-  covered/uncovered.
+  covered/uncovered. `covered` is true on client launches and false on
+  server launches; it is `null` when the launch source is unavailable
+  or invalid.
 - Generations: `normgen-*` and `pricegen-*` stamps with row counts. They are
   provenance, not "updates".
 - Counts: revisions, selected priced/partial/unpriced records by provider,
@@ -718,9 +754,12 @@ check/open races. These read-only inputs are new forms plumbing. The
 browser cannot select a file, send a path or upload bytes; it sees only
 validated artifact IDs and fixed generic display labels (e.g. "Transfer
 artifact") plus the parsed summary, never raw filenames, paths, envelope
-bytes or stdout/stderr. An artifact not selected at launch is `unknown`
-with reason `not_recorded` and no error; an unknown requested ID is
-`not_found`. Link to archive and verification status in F5/F3; the CLI
+bytes or stdout/stderr. With no launch artifacts selected, the summary
+is a known empty `artifacts` list (no synthetic `not_recorded`); a
+request naming an unselected ID is `not_found`. `not_recorded` without
+error is used only where an input is genuinely absent (for example an
+export preview on an uninitialized installation). Link to archive and
+verification status in F5/F3; the CLI
 counts are not a per-item trust report.
 
 **Sections.** Export preview: build a candidate v3 envelope in memory from
@@ -772,8 +811,10 @@ built from the current read snapshot on each request. Label artifact times
 or show them unknown, never imply that the candidate matches a later CLI
 export. *Error*: the section `error.code` distinguishes missing, unreadable,
 invalid, missing/malformed checksum, checksum mismatch, unsupported version
-and unsafe header timestamp; no artifact selected is `unknown` with reason
-`not_recorded` and no error. FK, row timestamp and content conflict failures
+and unsafe header timestamp; no artifact selected at launch is a known
+empty `artifacts` list (not a synthetic `not_recorded`); `not_recorded`
+without error marks only genuinely absent inputs. FK, row timestamp and
+content conflict failures
 from the actual import belong to the CLI; the preview does not claim those
 checks passed.
 
@@ -922,6 +963,22 @@ Rules:
   | Code group | Codes with params | Params (string values) | Emitted when |
   |---|---|---|---|
   | `error` | `invalid_selector` | `field` = closed selector-name code | Request selector is malformed/unknown/repeated/out-of-range (never the raw value) |
+
+  The closed `field` codes are the selector names `section`, `id`, `from`,
+  `to`, `asOf`, `clock`, `basis`, `provider`, `model`, `device`, `page`,
+  `variant`, `taskClass`, `stored`, `inEffect`, `superseded`, `conflict`,
+  `category`, `tier`, plus the registered transport codes `host`, `origin`
+  and `method` (request-level rejections that are not selectors) and the
+  generic `selector` code for unknown, repeated or malformed selector keys
+  whose own name must not be echoed. No other `field` values exist; the
+  contract tests pin this set.
+
+  The closed `resource` codes are `view`, `route`, `status`,
+  `catalog_snapshot`, `quota`, `spend`, `spend_fact`, `revision`,
+  `model`, `plan`, `rules`, `rule`, `transfer_artifact`
+  and `report_artifact` (`RESOURCE_CODES` in
+  `packages/forms/src/messages.ts`). No other `resource` values exist;
+  the contract tests pin this set.
   | `error` | `not_found` | `resource` = closed resource-name code | Syntactically valid selector/ID names no entity or allowed artifact |
   | `error` | `artifact_missing`, `artifact_unreadable`, `artifact_invalid`, `artifact_checksum_missing`, `artifact_checksum_malformed`, `artifact_checksum_mismatch`, `artifact_version_unsupported`, `artifact_unsafe_timestamp` | `artifactId` = validated launch ID | The corresponding F6 check failed |
   | `error` | all other `ErrorCode` values | none | Request/read/validation failure or diagnostic-mode cause |
@@ -938,6 +995,10 @@ Rules:
   Clients handle unknown codes/keys with a generic local message, without
   reflecting inputs or server text. A new code, parameter or key/code pair
   requires a contract change and test, not an ad-hoc string.
+  Reserved in v1 with no emitter (registered so future use needs no new
+  code): notices `observation_stale`, `payload_evicted` and `report_unmatched`, and the
+  tariff-report field `newTariffApplies` (boundary + projection carry
+  the state; the field stays unset).
 - Timestamps are safe integer UTC milliseconds. `asOfMs` is the view's
   reference time (`generatedAtMs` for current-only blocks, where `asOfMs`
   equals the read reference time); `generatedAtMs` is when it was read.
@@ -1184,6 +1245,17 @@ combinations return top-level `unknown` with `error.code = "invalid_selector"`
 A syntactically valid ID/selector naming no entity or allowed artifact is
 `not_found`; an empty filter result is a known empty collection. No
 endpoint accepts filesystem paths, SQL, flags or upload bytes.
+Read bounds (facade defaults, disclosed via partial/truncated flags
+when they cut): outcomes 100_000 rows for ranking/per-device counts
+(distinct outcome model pairs for existence are unbounded by that
+limit), unpriced revisions 100_000 candidates, and status lists of up
+to 200 rows per section (50 residual observations). Plan reads select
+at most one usable reset per supported window key for the requested
+scope and `asOf`, before applying any injected read bound. The indexed lookup
+can scan older observations when usable resets are rare or absent; a
+fixed history cutoff could hide a usable reset. Model/provider/
+tier tokens reject empty, `.` and `..` slash segments, drive prefixes
+and URL schemes on both the client hash parser and the server.
 
 `asOf` is an ISO 8601 timestamp with an explicit offset (`Z` or `±HH:MM`),
 converted to a safe UTC millisecond integer; default is the read time;
@@ -1370,15 +1442,19 @@ interface ModelTermsView {
 }
 interface ModelPrivacyView {
   readonly group: "ZDR+" | "ZDR<n>" | "ZDR-" | "TRN" | "UNK";
+  readonly classificationReason?: "no_snapshot" | "model_absent" |
+    "alias_ambiguous" | "host_allowed_unavailable";
   readonly missingAttributes: readonly string[];
   readonly limitedRegions?: boolean;
   readonly appliedLevel: "advise" | "shadow" | "deny";
   readonly policySource: "builtin" | "owner" | "unknown";
-  readonly demotionReasons: readonly string[];
   readonly provenance: Provenance;
 }
 interface ModelRecommendationView {
   readonly status: "advise" | "shadow" | "denied";
+  // Current-policy demotions from the read-time recommendation only;
+  // the dated privacy section never carries them.
+  readonly demotionReasons: readonly string[];
   readonly successRate?: Percent;
   readonly total: Count;
   readonly outcomesSeen: Count;
@@ -1398,7 +1474,10 @@ interface DeviceOutcomeCountView {
 interface PlanCoverageView {
   readonly provider: string;
   readonly episodeId?: OpaqueId;
+  readonly episodeFromMs?: number;
   readonly denominator?: QuotaDenominator;
+  readonly denominatorSource?: "episode_override" | "catalog_snapshot";
+  readonly denominatorRecordedUnusable?: boolean;
 }
 interface ModelCardData {
   readonly identity: Section<ModelIdentityView>;
@@ -1428,7 +1507,7 @@ interface WindowPaceView {
   readonly exhaustionEstimateMs?: number; // only bounded window + sufficient complete data
 }
 type PlanWindowView =
-  | { readonly basis: "plan"; readonly planVersionId: OpaqueId;
+  | { readonly basis: "plan"; readonly planVersionId?: OpaqueId;
       readonly spec: WindowSpecView; readonly pace: Section<WindowPaceView> }
   | { readonly basis: "derived_from_provider_resetsAt";
       readonly observationId: OpaqueId; readonly observedAtMs: number;
@@ -1602,7 +1681,7 @@ interface IngestStatusData {
   readonly watermark?: string;
   readonly lastStateUpdateMs?: number;
   readonly lastFullResyncMs?: number;
-  readonly changeFlags?: readonly string[]; // allowlisted flag codes only
+  // No changeFlags: change flags are not stored and not projected.
 }
 interface CatalogObservationView {
   readonly id: OpaqueId;
@@ -1727,6 +1806,7 @@ interface ImportPreviewView {
   readonly schemaVersion: 2 | 3;
   readonly sourceDeviceId: OpaqueId;
   readonly cursor?: string;
+  readonly exportedAtMs?: number;
   readonly counts: readonly { readonly entity: string; readonly count: Count }[];
   readonly importCommand: string;
 }
@@ -1767,15 +1847,25 @@ Section rules for these shapes:
   section. A selected artifact's validation failure is that section's
   `unknown` with the specific `error.code` from F6; no `data`, `counts` or
   `importCommand` is shown for an invalid/unknown artifact. An unselected
-  artifact request is `not_found`; a missing input (no launch artifacts at
-  all) is a known empty `artifacts` list plus a `not_recorded` unknown on the
-  relevant preview section.
+  artifact request is `not_found`; with no launch artifacts at all the
+  summary is a known empty `artifacts` list with no synthetic
+  `not_recorded` (that reason, without error, marks only genuinely
+  absent inputs such as an export preview without a device id).
 - Transfer artifact IDs (`artifactId`) use the stricter F6 launch-ID
   pattern `^[a-z][a-z0-9_-]{0,31}$` and are unique across `--transfer` and
   `--report`. `label` is a fixed generic display label derived from the
   validated ID/kind, never a filename or path. Selected files are read once
   at startup (`.json`, existing regular file, size cap) and never re-read
   per request; only the parsed summary enters the DTO.
+- Payload entity and report table names are allowlisted to the real
+  export/import table names (plus `<table>_dropped_existing_snapshot`
+  counter keys in reports): an unknown entity name in an envelope is
+  `artifact_invalid`, an unknown table name in a report is dropped and
+  makes the section `partial`. `cursor` must match
+  `^[A-Za-z0-9_-]{1,128}$`; an envelope with a checksum-valid but
+  inadmissible cursor is rejected whole (`artifact_invalid`), and an
+  inadmissible report cursor is a dropped field. Arbitrary payload
+  keys are never echoed into counts/links.
 - Commands in DTOs are assembled by the server from fixed templates with
   validated IDs and generic `--sidecar`/`--db`/`<file>` placeholders. If a
   dynamic value fails validation, the command is omitted; no command echoes
@@ -1925,7 +2015,8 @@ Per form:
 - F2: free/paid/unknown is evaluated at the as-of date from the snapshot in
   effect; missing privacy attributes are listed and the classifier's group
   (including the reserved `ZDR<n>`) is rendered with the applied level
-  (`UNK` denied by default), policy source and demotion reasons; an ambiguous
+  (`UNK` denied by default) and policy source (demotion reasons are
+shown only with the current recommendation); an ambiguous
   alias is shown ambiguous. Multipliers expose `factor_scaled` at scale
   10 000 (0 = explicit free) with their UTC days/windows or `date_from`
   condition; per-device outcome counts stay in expansion and use origin and
@@ -1965,7 +2056,9 @@ Per form:
   unsupported version and unsafe timestamp; valid v2 and v3 with verified
   checksums are accepted; unsupported version is refused before checksum
   checks; an invalid/unknown preview has no `importCommand`. An unselected
-  artifact is `not_found`; no selected input is `not_recorded` without error.
+  artifact is `not_found`; no selected input at all is a known empty
+  `artifacts` list, with `not_recorded` reserved for genuinely absent
+  inputs (for example an export preview without a device id).
   A supplied report names the source device and reported counts, with no
   inferred preview match; invoked separately, CLI import leaves new
   snapshots archived and newly imported active rules unverified.
@@ -1973,8 +2066,10 @@ Per form:
 ### 6.1 Test plan and fixtures
 
 Tests use `node:test` and temporary files only under `Temp/opencode/`
-(never a live sidecar or source DB). Required fixtures and assertions
-beyond the G-list:
+(never a live sidecar or source DB); every created temporary directory
+is removed after its test file finishes (`makeTempDir` after-hook in
+`tests/helpers/temp.ts`), so a verify run leaves no `forms-*`
+directories behind. Required fixtures and assertions beyond the G-list:
 
 - Fixture sidecars: fresh empty current-layout; populated multi-device with
   local and imported rows; partial facts with unknown dimensions; stale
@@ -2000,9 +2095,14 @@ beyond the G-list:
   and copied commands contain none of those forbidden values/source-only
   keys, and that unknown codes/params collapse to generic messages.
 - No-write: open a writable copy of a fixture sidecar and source in
-  read-only mode; after every route and selector (valid and invalid)
-  assert the files' bytes/mtime and the directory entries are unchanged
-  (no new SQLite side files) and SQLite reports no changes; assert only GET
+  read-only mode, on real WAL fixtures (`journal_mode = WAL`, the
+  production mode — fixtures are never switched to DELETE to hide
+  recovery files); after every route and selector (valid and invalid)
+  assert the database files' bytes/mtime are unchanged, no `.journal`
+  or new database appears, and SQLite reports no changes. The only
+  permitted new directory entries are SQLite `-shm`/`-wal` recovery
+  files for WAL databases (§2.2), with `-wal` carrying no written
+  frames (size 0 when present); assert only GET
   routes exist (all other methods including HEAD return 405), no outbound
   HTTP/socket call occurs (stub `http`, `https`, `net`, `fetch`), and a
   reachable-dependency/static check proves the forms package exposes only

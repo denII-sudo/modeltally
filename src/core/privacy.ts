@@ -362,6 +362,27 @@ function modelKeyOf(providerId: string, modelId: string): string {
   return `${providerId}\u0000${modelId}`;
 }
 
+export function resolveRecommendationPrivacy(
+  models: readonly Pick<StoredOutcome, "providerId" | "modelId">[],
+  snapshots: readonly CatalogSnapshot[],
+  layers: readonly PrivacyPolicyConfig[],
+  hostAllowedUnavailable = false,
+) {
+  const classifications = new Map<string, PrivacyClassification>();
+  for (const { providerId, modelId } of models) {
+    const key = modelKeyOf(providerId, modelId);
+    if (!classifications.has(key)) {
+      classifications.set(key, hostAllowedUnavailable
+        ? unk("host_allowed_unavailable")
+        : privacyAttributesConsensus(snapshots, providerId, modelId));
+    }
+  }
+  return {
+    classifications,
+    policy: resolvePrivacyPolicy(layers, [...classifications.values()]),
+  };
+}
+
 /**
  * Rank outcomes, classify each distinct (provider, model) from
  * the snapshots, resolve the owner's policy layers, then apply
@@ -377,6 +398,8 @@ export function computeEligibleRecommendations(
     readonly privacyLayers?: readonly PrivacyPolicyConfig[];
     readonly taskClass?: string;
     readonly manualOnly?: boolean;
+    /** Outcomes used only to resolve the privacy policy population. */
+    readonly privacyPopulation?: readonly StoredOutcome[];
     /** The host's own model catalog: models it currently allows. */
     readonly hostAllowedModels?: readonly {
       readonly providerId: string;
@@ -389,19 +412,14 @@ export function computeEligibleRecommendations(
     ...(opts.taskClass !== undefined ? { taskClass: opts.taskClass } : {}),
     ...(opts.manualOnly === true ? { manualOnly: true } : {}),
   });
-  const classifications = new Map<string, PrivacyClassification>();
-  for (const g of ranked.groups) {
-    const key = modelKeyOf(g.providerId, g.modelId);
-    if (!classifications.has(key)) {
-      classifications.set(
-        key,
-        opts.hostAllowedUnavailable === true
-          ? unk("host_allowed_unavailable")
-          : privacyAttributesConsensus(opts.snapshots, g.providerId, g.modelId),
-      );
-    }
-  }
-  const policy = resolvePrivacyPolicy(opts.privacyLayers ?? [], [...classifications.values()]);
+  const population = opts.privacyPopulation ?? outcomes;
+  const populationRanked = population === outcomes
+    ? ranked
+    : computeRecommendations(population, nowMs);
+  const { classifications, policy } = resolveRecommendationPrivacy(
+    populationRanked === ranked ? ranked.groups : [...populationRanked.groups, ...ranked.groups],
+    opts.snapshots, opts.privacyLayers ?? [], opts.hostAllowedUnavailable,
+  );
   const hostCatalog = opts.hostAllowedModels !== undefined
     ? new Set(opts.hostAllowedModels.map((m) => modelKeyOf(m.providerId, m.modelId)))
     : undefined;
@@ -495,6 +513,8 @@ export function computeHostRecommendations(
     readonly privacyLayers?: readonly PrivacyPolicyConfig[];
     readonly taskClass?: string;
     readonly manualOnly?: boolean;
+    /** Outcomes used only to resolve the privacy policy population. */
+    readonly privacyPopulation?: readonly StoredOutcome[];
     /** The host's own model catalog, when the caller has a host. */
     readonly hostAllowedModels?: readonly {
       readonly providerId: string;

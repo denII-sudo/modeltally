@@ -196,6 +196,34 @@ serves with no fetch, and only when no usable snapshot is cached
 (missing or hard-stale) the server runs one bounded recovery
 fetch, at most once per 60 seconds.
 
+## Web forms (read-only)
+
+A local, read-only web UI for quota/spend, model cards, plans, rules,
+data status and transfer previews:
+
+```powershell
+modeltally forms serve --sidecar <sidecar-db> --db <opencode-db> [--port N]
+```
+
+- `--sidecar` is always the ModelTally sidecar database; `--db` is the
+  OpenCode source database (never the sidecar). The server binds
+  `127.0.0.1` only, prints its origin URL, and stops with Ctrl+C
+  (on Windows the console Ctrl+C is captured as SIGINT/SIGTERM).
+- `--port` defaults to `0` (OS-assigned free port). The browser cannot
+  choose paths or another server; all writes (approval, trust, import,
+  export, backup) stay explicit CLI operations.
+- Accessibility: hash deep links restore validated views on
+  Back/Forward, every route is keyboard reachable with visible focus,
+  status is always conveyed in text (never color alone), and there
+  are no modal-only paths to data.
+- Optional transfer previews: repeatable
+  `--transfer <id>=<path>` (a v2/v3 export envelope `.json`) and
+  `--report <id>=<path>` (a CLI import success report `.json`). Ids are
+  unique across both flags and match `^[a-z][a-z0-9_-]{0,31}$`. Files
+  must be existing regular readable `.json` files up to 64 MiB and
+  are read once at startup (restart the server to pick up changed
+  files); the UI never uploads, downloads or writes files.
+
 ## License
 
 MIT. See [LICENSE](LICENSE). Third-party components, if copied in

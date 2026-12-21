@@ -52,6 +52,7 @@ import {
   PRICE_GENERATION,
   parseCostLinesJson,
   type ParsedCostLines,
+  type PricedLine,
   type UnknownTokenLine,
 } from "../../core/pricing.js";
 import { NORM_GENERATION } from "../../core/token-shape-go.js";
@@ -694,6 +695,56 @@ function projectRecommendation(text: unknown): string {
 }
 
 type AnyRow = Record<string, SqlValue>;
+
+/** Latest stored residual window (forms F1 read; server-side only —
+ * the payload percent stays here and never enters a DTO raw). */
+export interface LatestResidualWindowRow {
+  readonly observationId: string;
+  readonly accountScope: string;
+  readonly kind: string;
+  readonly observedAtMs: number;
+  readonly windowKey: string;
+  readonly percentScaled: bigint | undefined;
+  readonly resetsAtMs: number | undefined;
+  readonly status: string;
+  /** Provider percent as parsed from the stored payload, when usable. */
+  readonly payloadPercent: number | undefined;
+}
+
+/** One immutable priced fact with its typed lines (forms F1 detail). */
+export interface FactDetailRow {
+  readonly factId: string;
+  readonly revisionId: string;
+  readonly deviceId: string;
+  readonly providerId: string | undefined;
+  readonly modelId: string | undefined;
+  readonly variant: string | undefined;
+  readonly timestampMs: number;
+  readonly pricingBasis: string;
+  readonly completeness: "full" | "partial";
+  readonly exactScaledUsd: bigint;
+  readonly lines: readonly PricedLine[];
+  readonly unknownLines: readonly UnknownTokenLine[];
+  /** Stored lines_json failed strict parsing; lines are not usable. */
+  readonly linesInvalid?: boolean;
+  readonly snapshotId: string | undefined;
+  readonly planVersionId: string | undefined;
+  readonly algoVersion: string;
+  readonly normVersion: string;
+  readonly recordedAtMs: number;
+  /** Absent when the stored row has no acceptance timestamp (0). */
+  readonly acceptedAtMs: number | undefined;
+}
+
+/** One stored revision identity for unpriced-detail reads (no raw data). */
+export interface RevisionDetailRow {
+  readonly revisionId: string;
+  readonly deviceId: string;
+  readonly providerId: string | undefined;
+  readonly modelId: string | undefined;
+  readonly variant: string | undefined;
+  readonly timestampMs: number;
+}
 
 export class SqliteSidecar implements SidecarStorePort, ObserverWritePort {
   constructor(
@@ -1956,6 +2007,152 @@ export class SqliteSidecar implements SidecarStorePort, ObserverWritePort {
     return Number(res.changes) > 0;
   }
 
+  /**
+   * Latest provider-observed residual per account scope, with its
+   * structured windows. Read-only forms input: the payload is
+   * parsed here only to recover the provider percent (floor
+   * evidence for integer percents); raw payload never leaves the
+   * adapter through this shape beyond that numeric percent.
+   */
+  listLatestObservedResidualWindows(tx: StorageTransaction): LatestResidualWindowRow[] {
+    const observations = this.all(
+      tx,
+      `SELECT id, account_scope, kind, observed_at, payload_json
+       FROM residual_observation WHERE kind = 'observed'
+       ORDER BY observed_at DESC, id DESC`,
+    );
+    const latestByScope = new Map<string, AnyRow>();
+    for (const row of observations) {
+      const scope = String(row["account_scope"] ?? "");
+      if (!latestByScope.has(scope)) latestByScope.set(scope, row);
+    }
+    const out: LatestResidualWindowRow[] = [];
+    for (const obs of latestByScope.values()) {
+      const observationId = String(obs["id"]);
+      let payloadByKey = new Map<string, number>();
+      try {
+        const parsed = JSON.parse(String(obs["payload_json"] ?? "{}")) as {
+          windows?: Array<{ key?: unknown; percent?: unknown }>;
+        };
+        for (const w of parsed.windows ?? []) {
+          if (typeof w?.key === "string" && typeof w.percent === "number" && Number.isFinite(w.percent)) {
+            payloadByKey.set(w.key, w.percent);
+          }
+        }
+      } catch { payloadByKey = new Map(); }
+      const windows = this.all(
+        tx,
+        `SELECT window_key, percent_scaled, resets_at, status
+         FROM residual_window WHERE observation_id = ? ORDER BY window_key ASC`,
+        [observationId],
+      );
+      for (const w of windows) {
+        const windowKey = String(w["window_key"] ?? "");
+        const rawPercent = w["percent_scaled"];
+        let percentScaled: bigint | undefined;
+        if (rawPercent !== null && rawPercent !== undefined && rawPercent !== "") {
+          try { percentScaled = BigInt(String(rawPercent)); } catch { percentScaled = undefined; }
+        }
+        const rawResets = w["resets_at"];
+        const resetsAtMs = rawResets !== null && rawResets !== undefined &&
+          Number.isSafeInteger(Number(rawResets)) && Number(rawResets) >= 0
+          ? Number(rawResets) : undefined;
+        out.push({
+          observationId,
+          accountScope: String(obs["account_scope"] ?? ""),
+          kind: String(obs["kind"] ?? ""),
+          observedAtMs: Number(obs["observed_at"]),
+          windowKey,
+          percentScaled,
+          resetsAtMs,
+          status: typeof w["status"] === "string" ? w["status"] : String(w["status"] ?? ""),
+          payloadPercent: payloadByKey.get(windowKey),
+        });
+      }
+    }
+    out.sort((a, b) =>
+      a.accountScope.localeCompare(b.accountScope) || a.windowKey.localeCompare(b.windowKey));
+    return out;
+  }
+
+  /**
+   * One active (not superseded) priced fact by fact id, with typed
+   * lines. Superseded facts are history, not current spend, and
+   * are reported as absent here; the tariff-report read still
+   * sees the full chain for audit assembly.
+   */
+  factDetailByFactId(tx: StorageTransaction, factId: string): FactDetailRow | undefined {
+    const row = this.one(
+      tx,
+      `SELECT c.fact_id, c.revision_id, c.pricing_basis, c.exact_scaled_usd,
+              c.lines_json, c.snapshot_id, c.plan_version_id, c.algo_version,
+              c.norm_version, c.priced_at, c.accepted_at,
+              r.device_id, r.provider_id, r.model_id, r.variant, r.time_created
+       FROM msg_cost c JOIN src_message_revision r ON r.revision_id = c.revision_id
+       WHERE c.fact_id = ?`,
+      [factId],
+    );
+    if (row === undefined) return undefined;
+    if (this.supersededFactIds(tx).has(factId)) return undefined;
+    const exactScaledUsd = BigInt(String(row["exact_scaled_usd"] ?? "0"));
+    let parsed: ParsedCostLines;
+    let linesInvalid = false;
+    try {
+      parsed = this.classifyCostRow(
+        row["lines_json"], String(row["algo_version"] ?? ""), exactScaledUsd,
+      );
+    } catch {
+      linesInvalid = true;
+      parsed = { completeness: "full", lines: [], unknownLines: [], retroactive: false };
+    }
+    const recordedAtMs = Number(row["priced_at"] ?? 0);
+    const acceptedRaw = Number(row["accepted_at"] ?? 0);
+    return {
+      factId: String(row["fact_id"]),
+      revisionId: String(row["revision_id"]),
+      deviceId: String(row["device_id"] ?? ""),
+      providerId: row["provider_id"] != null ? String(row["provider_id"]) : undefined,
+      modelId: row["model_id"] != null ? String(row["model_id"]) : undefined,
+      variant: row["variant"] != null ? String(row["variant"]) : undefined,
+      timestampMs: Number(row["time_created"]),
+      pricingBasis: String(row["pricing_basis"] ?? "at_time"),
+      completeness: parsed.completeness,
+      exactScaledUsd,
+      lines: linesInvalid ? [] : parsed.lines,
+      unknownLines: parsed.unknownLines,
+      ...(linesInvalid ? { linesInvalid: true } : {}),
+      snapshotId: row["snapshot_id"] != null && String(row["snapshot_id"]) !== ""
+        ? String(row["snapshot_id"]) : undefined,
+      planVersionId: row["plan_version_id"] != null && String(row["plan_version_id"]) !== ""
+        ? String(row["plan_version_id"]) : undefined,
+      algoVersion: String(row["algo_version"] ?? ""),
+      normVersion: String(row["norm_version"] ?? ""),
+      recordedAtMs,
+      // A missing acceptance stamp (stored 0) is omitted, never
+      // silently replaced by the recorded/priced time.
+      acceptedAtMs: acceptedRaw === 0 ? undefined : acceptedRaw,
+    };
+  }
+
+  /** Revision identity for unpriced-detail reads (never raw data). */
+  revisionDetail(tx: StorageTransaction, revisionId: string): RevisionDetailRow | undefined {
+    const row = this.one(
+      tx,
+      `SELECT revision_id, device_id, provider_id, model_id, variant, time_created
+       FROM src_message_revision WHERE revision_id = ?`,
+      [revisionId],
+    );
+    if (row === undefined) return undefined;
+    return {
+      revisionId: String(row["revision_id"]),
+      deviceId: String(row["device_id"] ?? ""),
+      providerId: row["provider_id"] != null ? String(row["provider_id"]) : undefined,
+      modelId: row["model_id"] != null ? String(row["model_id"]) : undefined,
+      variant: row["variant"] != null ? String(row["variant"]) : undefined,
+      timestampMs: Number(row["time_created"]),
+    };
+  }
+
   // ---- Phase ii observations (payload_blob/observation/…) ----
 
   /** True when every expected field matches the stored row;
@@ -2552,6 +2749,8 @@ export class SqliteSidecar implements SidecarStorePort, ObserverWritePort {
       const r = candidates[0]?.row as CostRow;
       const baseFact = {
         revisionId: String(r["revision_id"]) as EntityId,
+        ...(r["fact_id"] != null && String(r["fact_id"]) !== ""
+          ? { factId: String(r["fact_id"]) } : {}),
         deviceId: asDeviceId(String(r["device_id"])),
         messageId: String(r["message_id"]),
         ...(r["provider_id"] != null ? { providerId: String(r["provider_id"]) } : {}),

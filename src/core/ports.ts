@@ -505,6 +505,8 @@ export interface SidecarStorePort
 
 interface PricedFactBase {
   readonly revisionId: EntityId;
+  /** Immutable fact id of the selected row, when the store has one. */
+  readonly factId?: string;
   readonly deviceId: DeviceId;
   readonly messageId: string;
   readonly providerId?: string;

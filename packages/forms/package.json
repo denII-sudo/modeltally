@@ -1,0 +1,16 @@
+{
+  "name": "modeltally-forms",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "Read-only local web forms for ModelTally: dependency-free DTO contract, loopback HTTP server and Solid client.",
+  "license": "MIT",
+  "exports": {
+    ".": "./src/index.ts",
+    "./contract": "./src/contract.ts"
+  },
+  "files": [
+    "src",
+    "dist"
+  ]
+}

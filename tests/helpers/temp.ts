@@ -1,8 +1,9 @@
 // Temporary directories for tests, removed after this test file's suites
-// finish. Tests must never leave modeltally-* folders in the OS temp dir,
-// and must never touch a live sidecar or source database.
+// finish. Everything lives under the project's Temp/opencode root
+// (never scattered in the OS temp root) and must never touch a live
+// sidecar or source database.
 import { after } from "node:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -15,9 +16,11 @@ after(() => {
   created.length = 0;
 });
 
-/** Create a temp directory that is removed when this test file finishes. */
+/** Create a temp directory under Temp/opencode, removed after this test file finishes. */
 export function makeTempDir(prefix: string): string {
-  const dir = mkdtempSync(join(tmpdir(), prefix));
+  const base = join(tmpdir(), "opencode");
+  mkdirSync(base, { recursive: true });
+  const dir = mkdtempSync(join(base, prefix));
   created.push(dir);
   return dir;
 }
