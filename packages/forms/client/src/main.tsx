@@ -1680,6 +1680,13 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
   };
   const factsText = () =>
     `${formatCountHuman(card().facts)} ${pluralRu(factsCount(), ["запрос", "запроса", "запросов"])}`;
+  const otherAmountsShown = () =>
+    (card().otherAmounts ?? []).filter((o) =>
+      card().share === undefined || o.kind === "known_subtotal");
+  const basisLabel = (basis: string): string =>
+    basis === "retroactive_estimate" ? "тариф на момент чтения"
+      : basis === "fallback_assumption" ? "тариф другого источника"
+        : "оценка";
   return (
     <article class="ov-card">
       <Show when={card().hostAllowed === "denied"}>
@@ -1690,24 +1697,39 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
       </h3>
       <p class="ov-card-provider">{providerLabelRu(card().provider)}</p>
       <p class="ov-card-share">
-        {card().amount !== undefined
-          ? <span title={card().amount?.value}>{formatMoneyHuman(card().amount?.value ?? "")}</span>
-          : card().share !== undefined
-            ? <>{formatPercentHuman(card().share?.value ?? "")}{" квоты"}</>
+        {card().share !== undefined
+          ? <>{formatPercentHuman(card().share?.value ?? "")}{" квоты"}</>
+          : card().amount !== undefined
+            ? <span title={card().amount?.value}>{formatMoneyHuman(card().amount?.value ?? "")}</span>
             : factsText()}
       </p>
       <p class="ov-card-sub">
-        {card().amount !== undefined
+        {card().share !== undefined
           ? <>
-              {card().share !== undefined
-                ? <>{formatPercentHuman(card().share?.value ?? "")}{" квоты · "}</>
+              {card().shareAmount !== undefined
+                ? <span title={card().shareAmount?.value}>{formatMoneyHuman(card().shareAmount?.value ?? "")}</span>
                 : null}
-              {factsText()}
+              {card().shareAmountIncludesEstimates === true
+                ? <span title="Сумма по тем же фактам, что и доля; включает ретроактивные оценки">
+                    {" (оценка)"}
+                  </span>
+                : null}
+              {" · "}{factsText()}
             </>
-          : card().share !== undefined
-            ? <>сумма не оценена · {factsText()}</>
-            : <>расход не оценён</>}
+          : card().amount !== undefined
+            ? <>{factsText()}</>
+            : (card().otherAmounts ?? []).length > 0
+              ? <>итог неизвестен · {factsText()}</>
+              : <>расход не оценён</>}
       </p>
+      {(otherAmountsShown()).map((o) => (
+        <p class="ov-card-note">
+          {o.kind === "known_subtotal"
+            ? <>не менее <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{" · известная часть"}</>
+            : <>≈ <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{` · ${basisLabel(o.basis)}`}</>}
+          {` · ${formatCountHuman(o.facts)} ${pluralRu(Number(bigIntOf(o.facts)), ["факт", "факта", "фактов"])}`}
+        </p>
+      ))}
       <Show when={(card().components ?? []).length > 0} fallback={
         <p class="ov-card-note">Состав счёта по видам токенов неизвестен.</p>
       }>
@@ -1925,7 +1947,12 @@ function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
                     {formatPercentHuman(s.shareOfCapPercent.value)}
                     {s.kind === "model"
                       ? <>{" · "}{s.amount !== undefined
-                        ? <span title={s.amount.value}>{formatMoneyHuman(s.amount.value)}</span>
+                        ? <>
+                            <span title={s.amount.value}>{formatMoneyHuman(s.amount.value)}</span>
+                            {s.amountIncludesEstimates === true
+                              ? <span title="Сумма по тем же фактам, что и доля; включает ретроактивные оценки">{" (оценка)"}</span>
+                              : null}
+                          </>
                         : "сумма неизвестна"}
                         {" · "}{s.kind === "model" ? `${formatCountHuman(s.facts)} ${pluralRu(Number(bigIntOf(s.facts)), ["запрос", "запроса", "запросов"])}` : ""}</>
                       : null}

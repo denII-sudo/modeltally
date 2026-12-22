@@ -29,6 +29,7 @@ import {
   type Coverage,
 } from "../../src/core/reconcile.js";
 import type { CatalogSnapshot } from "../../src/core/catalog.js";
+import { setCatalogProviderAliases } from "../../src/core/policy.js";
 import {
   buildExportEnvelope,
   dedupeById,
@@ -508,6 +509,44 @@ describe("entitlement eras: free period vs paid subscription", () => {
       },
       [snapshot], "go", noOverride,
     ), undefined);
+  });
+
+  test("a non-Go billing provider never carries quota share, even with a Go snapshot and plan override", () => {
+    const overridePlans: Plan[] = [{
+      id: asUlid("01ARZ3NDEKTSV4RRFFQ69G5FDV"),
+      providerId: "opencode-go", tierKey: "go-trial",
+      versions: [{
+        id: freeVersionId, version: 1, monthlyPriceUsdMicros: subscriptionPriceUsdMicros(0),
+        effectiveFromMs: 0, effectiveToMs: 10_000, kind: "free_period", tierKey: "go-trial",
+        denominatorsByModelUsdMicros: { m1: 30_000_000n }, windows: [],
+      }],
+    }];
+    const openAiFact = {
+      providerId: "openai", modelId: "m1",
+      exactScaledUsd: 1_500_000n * 10_000_000_000n,
+      snapshotId: snapshot.id, planVersionId: freeVersionId,
+    };
+    // The Go snapshot and the Go episode override both price this model,
+    // but OpenAI is the billing provider: it is spend-only, no share.
+    assert.equal(factQuotaShareScaled(openAiFact, [snapshot], "go", overridePlans), undefined);
+    assert.deepEqual(
+      computedModelShares({ facts: [openAiFact], snapshots: [snapshot], tierKey: "go", plans: overridePlans }),
+      [],
+    );
+  });
+
+  test("a configured alias to the Go provider keeps its quota share", () => {
+    setCatalogProviderAliases({ "acme-go": "opencode-go" });
+    try {
+      const aliasedFact = {
+        providerId: "acme-go", modelId: "m1",
+        exactScaledUsd: 1_500_000n * 10_000_000_000n,
+        snapshotId: snapshot.id,
+      };
+      assert.equal(factQuotaShareScaled(aliasedFact, [snapshot], "go"), 10_000_000n);
+    } finally {
+      setCatalogProviderAliases({});
+    }
   });
 
   test("comparePlanEras splits free vs paid usage of the same model with counterfactual shares", () => {

@@ -33,6 +33,19 @@ const goSnapshot = {
   ],
 } as never;
 
+const modelsDevSnapshot = {
+  id: "snap-md-0001", sourceKind: "modelsdev", sourceUrl: "https://example.invalid/md",
+  fetchedAtMs: T0, contentHash: "hm",
+  models: [{
+    providerId: "openai", modelId: "gpt-6.2-sol", canonicalId: "openai/gpt-6.2-sol",
+    aliases: [], timeMultipliers: [],
+    rates: [{
+      kind: "input", unit: "tokens",
+      usdMicrosPerMillionTokens: 1_000_000n, tierMinContextTokens: 0,
+    }],
+  }],
+} as never;
+
 function fact(overrides: Record<string, unknown>): PricedFact {
   return {
     revisionId: "rev-o1", factId: "fact-o0000001", deviceId: "device-unit-1",
@@ -279,6 +292,66 @@ describe("overview models: share cards with token buckets", () => {
     assert.ok(models?.unknown?.some((u) => u.code === "facts" && u.reason === "invalid_data"));
     assert.equal(JSON.stringify(env).includes("SECRET"), false);
   });
+
+  test("share carries the spend over the same fact population, labelled when estimated", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [fact({ pricingBasis: "retroactive_estimate" })],
+    }));
+    const card = env.data?.models.data?.[0];
+    assert.equal(card?.share?.value, "10000000");
+    assert.equal(card?.shareAmount?.value, EXACT_10PCT.toString());
+    assert.equal(card?.shareAmountIncludesEstimates, true);
+    assert.equal(card?.amount, undefined);
+    // The share amount already covers those facts: no duplicate estimate row.
+    assert.equal(card?.otherAmounts, undefined);
+  });
+
+  test("retroactive-only non-Go fact is an explicit estimate, never a total", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [fact({
+        revisionId: "rev-o2", factId: "fact-o0000002", messageId: "msg-o2",
+        providerId: "openai", modelId: "gpt-6.2-sol", snapshotId: "snap-md-0001",
+        pricingBasis: "retroactive_estimate",
+      })],
+      snapshots: [goSnapshot, modelsDevSnapshot],
+      factLines: [line("fact-o0000002", "input", 10n, 10n)],
+    }));
+    const models = env.data?.models;
+    assert.equal(models?.completeness, "known");
+    const card = models?.data?.[0];
+    assert.equal(card?.amount, undefined);
+    assert.equal(card?.share, undefined);
+    assert.deepEqual(
+      (card?.otherAmounts ?? []).map((o) => [o.kind, o.basis, o.amount.value]),
+      [["estimate", "retroactive_estimate", EXACT_10PCT.toString()]],
+    );
+  });
+
+  test("partial known subtotal is a lower bound, not a total", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [fact({
+        completeness: "partial", knownExactScaledUsd: 999n, exactScaledUsd: undefined,
+        unknownLines: [{ kind: "input", unit: "tokens", count: 1n, reason: "unknown_model" }],
+      } as Record<string, unknown>)],
+      factLines: [],
+    }));
+    const card = env.data?.models.data?.[0];
+    assert.equal(card?.amount, undefined);
+    assert.deepEqual(
+      (card?.otherAmounts ?? []).map((o) => [o.kind, o.amount.value]),
+      [["known_subtotal", "999"]],
+    );
+  });
+
+  test("a priced zero adds no estimate and no lower bound", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [fact({ pricingBasis: "no_usage", exactScaledUsd: 0n })],
+    }));
+    const card = env.data?.models.data?.[0];
+    assert.equal(card?.amount, undefined);
+    assert.equal(card?.share, undefined);
+    assert.equal(card?.otherAmounts, undefined);
+  });
 });
 
 describe("overview window bar: segments + rest = 100% of cap", () => {
@@ -316,5 +389,42 @@ describe("overview window bar: segments + rest = 100% of cap", () => {
     const sum = (data?.segments ?? []).reduce(
       (acc, s) => acc + BigInt(s.shareOfCapPercent.value), 0n);
     assert.equal(sum, 100_000_000n);
+  });
+
+  test("non-Go fact never enters the bar or makes it incomplete", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [
+        fact({}),
+        fact({
+          revisionId: "rev-o2", factId: "fact-o0000002", messageId: "msg-o2",
+          providerId: "openai", modelId: "gpt-6.2-sol", snapshotId: "snap-md-0001",
+        }),
+      ],
+      snapshots: [goSnapshot, modelsDevSnapshot],
+    }));
+    const data = env.data?.windowBar.data;
+    assert.equal(data?.incomplete, false);
+    assert.equal((data?.segments ?? []).some((s) => s.kind === "unknown"), false);
+    assert.equal(
+      (data?.segments ?? []).some((s) => s.kind === "model" && s.provider === "openai"),
+      false,
+    );
+  });
+
+  test("a zero-share model is not a quota contributor", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [
+        fact({}),
+        fact({
+          revisionId: "rev-o2", factId: "fact-o0000002", messageId: "msg-o2",
+          modelId: "model-b", exactScaledUsd: 0n,
+        }),
+      ],
+    }));
+    const data = env.data?.windowBar.data;
+    assert.equal(
+      (data?.segments ?? []).some((s) => s.kind === "model" && s.model === "model-b"),
+      false,
+    );
   });
 });

@@ -153,6 +153,16 @@ export function isPartialShareFact(fact: ShareFact): boolean {
   return fact.completeness === "partial";
 }
 
+/**
+ * True when this provider's requests are billed by the Go
+ * subscription. Quota is Go-scoped: a fact from any other billing
+ * provider is spend-only, whatever catalog priced it. Configured
+ * aliases are honoured because the policy registry resolves them.
+ */
+export function isGoBilledProvider(providerId: string | undefined): boolean {
+  return providerId !== undefined && policyForProvider(providerId).sourceKind === "go";
+}
+
 /** Exact total of a full fact; undefined for partial facts. */
 export function fullShareExactScaledUsd(fact: ShareFact): bigint | undefined {
   return fact.completeness === "partial" ? undefined : fact.exactScaledUsd;
@@ -212,6 +222,9 @@ function shareWithDenominator(
   // Partial known sums never enter quota (design §6).
   if (fact.completeness === "partial") return undefined;
   if (fact.pricingBasis === "fallback_assumption") return undefined;
+  // Quota is Go-scoped: another billing provider's fact never carries
+  // a share, even against an explicit Go-era denominator.
+  if (!isGoBilledProvider(fact.providerId)) return undefined;
   const snapshot = snapshots.find((s) => s.id === fact.snapshotId);
   if (snapshot === undefined || snapshot.sourceKind !== "go") return undefined;
   if (denominatorUsdMicros === undefined || denominatorUsdMicros <= 0n) {
@@ -274,6 +287,12 @@ export function resolveFactDenominator(
     return { kind: "excluded", tierKey: resolvedTier, version };
   }
   if (fact.pricingBasis === "fallback_assumption") {
+    return { kind: "excluded", tierKey: resolvedTier, version };
+  }
+  // Only Go-billed facts can consume Go quota. A model served by
+  // another billing provider is spend-only even when a Go snapshot (or
+  // a Go plan denominator override) happens to price it.
+  if (!isGoBilledProvider(fact.providerId)) {
     return { kind: "excluded", tierKey: resolvedTier, version };
   }
   // No silent snapshot substitution: the fact's own snapshot must be
@@ -357,6 +376,8 @@ export function computedModelShares(input: {
 }): ModelShareRow[] {
   const byModel = new Map<string, bigint>();
   for (const fact of input.facts) {
+    // A zero-cost fact consumes no quota: it is not a contributor.
+    if (fact.completeness !== "partial" && fact.exactScaledUsd === 0n) continue;
     const share = factQuotaShareScaled(fact, input.snapshots, input.tierKey, input.plans);
     if (share === undefined) continue;
     const key = `${fact.providerId}\u0000${fact.modelId}`;

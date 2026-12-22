@@ -20,8 +20,8 @@ import {
   unknownSection, type EnvelopeOptions,
 } from "./envelope.js";
 import {
-  computedModelShares, factQuotaShareScaled, flooredPercentOf, totalComputedShare,
-  windowPercentFromMonthlyShare, FULL_PERCENT_SCALED_VALUE,
+  computedModelShares, factQuotaShareScaled, flooredPercentOf, isGoBilledProvider,
+  totalComputedShare, windowPercentFromMonthlyShare, FULL_PERCENT_SCALED_VALUE,
 } from "../../../src/core/reconcile.js";
 import {
   buildReportWindowSpecs, resolveReportTier,
@@ -603,13 +603,14 @@ export function buildSpendList(
         (sel.provider === undefined || u.providerId === sel.provider) &&
         (sel.model === undefined || u.modelId === sel.model) &&
         (sel.device === undefined || u.deviceId === sel.device));
-  // Full facts whose quota share could not be computed (missing
-  // denominator/snapshot) are disclosed, not silently share-less.
-  // Per-fact (not per-model-key): a model aggregate can hide one
-  // non-computable fact (fallback basis, missing snapshot or
-  // denominator) behind another fact's computable share.
+  // Go-billed full facts whose quota share could not be computed
+  // (fallback basis, missing denominator/snapshot) are disclosed, not
+  // silently share-less. Per-fact (not per-model-key): a model
+  // aggregate can hide one non-computable fact behind another fact's
+  // computable share. A non-Go fact is spend-only: its absent share
+  // is expected.
   const shareMissing = filtered.some((f) =>
-    f.completeness === "full" && f.providerId !== undefined && f.modelId !== undefined &&
+    f.completeness === "full" && isGoBilledProvider(f.providerId) &&
     factQuotaShareScaled(f, inputs.snapshots, tierInfo.tier, inputs.plans) === undefined);
 
   const devices = devicesInfo(

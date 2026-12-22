@@ -20,7 +20,7 @@ import {
 } from "./envelope.js";
 import { buildQuota, provenanceForFacts } from "./f1.js";
 import {
-  computedModelShares, factQuotaShareScaled, resolveFactDenominator,
+  computedModelShares, factQuotaShareScaled, isGoBilledProvider, resolveFactDenominator,
   FULL_PERCENT_SCALED_VALUE,
 } from "../../../src/core/reconcile.js";
 import { buildReportWindowSpecs, resolveReportTier } from "../../../src/core/report-read.js";
@@ -173,15 +173,22 @@ function computeBar(
   const shares = computedModelShares({
     facts: inWindow, snapshots: inputs.snapshots, tierKey, plans: inputs.plans,
   });
-  const amountByModel = new Map<string, bigint>();
+  const amountByModel = new Map<string, { amount: bigint; includesEstimates: boolean }>();
   const countByModel = new Map<string, number>();
   for (const f of inWindow) {
     if (f.providerId === undefined || f.modelId === undefined) continue;
     const key = `${f.providerId}\u0000${f.modelId}`;
+    if (f.completeness === "partial") continue;
+    const share = factQuotaShareScaled(f, inputs.snapshots, tierKey, inputs.plans);
+    if (share === undefined) continue;
+    // The amount next to a share covers the SAME facts the share did,
+    // so it is never "unknown" while the share is known. A basis other
+    // than at_time is labelled as an estimate, never merged silently.
+    const known = amountByModel.get(key) ?? { amount: 0n, includesEstimates: false };
+    known.amount += f.exactScaledUsd;
+    if (f.pricingBasis !== "at_time") known.includesEstimates = true;
+    amountByModel.set(key, known);
     countByModel.set(key, (countByModel.get(key) ?? 0) + 1);
-    if (f.completeness === "full" && f.pricingBasis === "at_time") {
-      amountByModel.set(key, (amountByModel.get(key) ?? 0n) + f.exactScaledUsd);
-    }
   }
   const segments: OverviewBarSegmentView[] = [];
   let total = 0n;
@@ -189,21 +196,29 @@ function computeBar(
     const key = `${s.providerId}\u0000${s.modelId}`;
     const ofCap = shareOfCap(s.computedSharePercentScaled, spec.capPercent);
     total += ofCap;
+    const known = amountByModel.get(key);
     segments.push({
       kind: "model",
       provider: s.providerId,
       model: s.modelId,
       shareOfCapPercent: percent(ofCap),
       shareOfMonthPercent: percent(s.computedSharePercentScaled),
-      ...(amountByModel.has(key) ? { amount: exactCost(amountByModel.get(key) as bigint) } : {}),
+      ...(known !== undefined ? { amount: exactCost(known.amount) } : {}),
+      ...(known?.includesEstimates === true ? { amountIncludesEstimates: true } : {}),
       facts: countOf(countByModel.get(key) ?? 0),
     });
   }
   const unpricedInWindow = (inputs.unpricedFacts ?? []).some((u) =>
+    isGoBilledProvider(u.providerId) &&
     u.timestampMs <= nowMs && u.timestampMs >= interval.startMs && u.timestampMs < interval.endMs);
-  const partialInWindow = inWindow.some((f) => f.completeness === "partial");
+  const partialInWindow = inWindow.some((f) =>
+    f.completeness === "partial" && isGoBilledProvider(f.providerId));
+  // Only a Go-billed full fact can be quota-relevant but unresolved:
+  // another provider's fact is spend-only and never makes the bar
+  // incomplete. A fallback-basis Go fact is still a real contributor
+  // with an unknown exact share.
   const shareMissingInWindow = inWindow.some((f) =>
-    f.completeness === "full" && f.providerId !== undefined && f.modelId !== undefined &&
+    f.completeness === "full" && isGoBilledProvider(f.providerId) &&
     factQuotaShareScaled(f, inputs.snapshots, tierKey, inputs.plans) === undefined);
   const incomplete = partialInWindow || unpricedInWindow || shareMissingInWindow ||
     inputs.unpricedTruncated;
@@ -401,6 +416,9 @@ export function buildOverview(
     facts: number;
     amount: bigint;
     hasAmount: boolean;
+    shareAmount: bigint;
+    shareAmountIncludesEstimates: boolean;
+    otherAmounts: Map<string, { kind: "estimate" | "known_subtotal"; basis: string; amount: bigint; facts: number }>;
     denominators: Set<string>;
     buckets: Map<OverviewBucket, { tokens: bigint; tokensKnown: boolean; amount: bigint; hasAmount: boolean }>;
   }
@@ -411,7 +429,7 @@ export function buildOverview(
   const shareMissingFor = (provider: string, model: string): boolean =>
     selectedFacts.some((f) =>
       f.providerId === provider && f.modelId === model &&
-      f.completeness === "full" &&
+      f.completeness === "full" && isGoBilledProvider(f.providerId) &&
       factQuotaShareScaled(f, inputs.snapshots, tierInfo.tier, inputs.plans) === undefined);
 
   for (const f of selectedFacts) {
@@ -426,6 +444,8 @@ export function buildOverview(
     const key = `${provider}\u0000${model}`;
     const agg = models.get(key) ?? {
       provider, model, facts: 0, amount: 0n, hasAmount: false,
+      shareAmount: 0n, shareAmountIncludesEstimates: false,
+      otherAmounts: new Map(),
       denominators: new Set<string>(),
       buckets: new Map(),
     };
@@ -434,8 +454,24 @@ export function buildOverview(
     if (deno.kind === "episode_override" || deno.kind === "catalog_snapshot") {
       agg.denominators.add(deno.denominatorUsdMicros.toString());
     }
+    // Money is never one mixed total: the at_time subtotal, the
+    // share population and every other known basis stay separate.
+    const addOther = (
+      kind: "estimate" | "known_subtotal",
+      basis: string,
+      amount: bigint,
+    ): void => {
+      if (amount === 0n) return; // a zero is not a subtotal to show
+      const k = `${kind}\u0000${basis}`;
+      const cur = agg.otherAmounts.get(k) ?? { kind, basis, amount: 0n, facts: 0 };
+      cur.amount += amount;
+      cur.facts++;
+      agg.otherAmounts.set(k, cur);
+    };
     if (f.completeness === "partial") {
       partialFacts++;
+      // Known-line sum of a partial fact is a lower bound only.
+      addOther("known_subtotal", f.pricingBasis ?? "unknown", f.knownExactScaledUsd);
     } else if (f.pricingBasis === "at_time") {
       // Full at_time is the known-money population (same rule as
       // the spend list): estimates never mix into amounts.
@@ -457,6 +493,17 @@ export function buildOverview(
           }
           agg.buckets.set(bucket, cur);
         }
+      }
+    } else if (f.pricingBasis !== "no_usage") {
+      // A non-at_time full sum (retroactive or fallback) is an
+      // estimate: shown on its own basis, never as a total.
+      addOther("estimate", f.pricingBasis, f.exactScaledUsd);
+    }
+    if (f.completeness !== "partial") {
+      const share = factQuotaShareScaled(f, inputs.snapshots, tierInfo.tier, inputs.plans);
+      if (share !== undefined) {
+        agg.shareAmount += f.exactScaledUsd;
+        if (f.pricingBasis !== "at_time") agg.shareAmountIncludesEstimates = true;
       }
     }
     models.set(key, agg);
@@ -505,6 +552,12 @@ export function buildOverview(
       .map((p) => ({ kind: p.kind, rate: listRate(p.micros, p.unit) }));
     const singleDenominator = agg.denominators.size === 1
       ? ([...agg.denominators][0] as string) : undefined;
+    const otherAmounts = [...agg.otherAmounts.values()]
+      // The share's own amount already covers its full-fact population:
+      // do not repeat those estimates as a separate row.
+      .filter((o) => share === undefined || o.kind === "known_subtotal")
+      .sort((a, b) => a.kind.localeCompare(b.kind) || a.basis.localeCompare(b.basis))
+      .map((o) => ({ kind: o.kind, basis: o.basis, amount: exactCost(o.amount), facts: countOf(o.facts) }));
     return {
       provider: agg.provider,
       model: agg.model,
@@ -518,7 +571,11 @@ export function buildOverview(
       // surfaces it only when a restriction is actually reported.
       hostAllowed: "unreported" as const,
       ...(share !== undefined ? { share: percent(share) } : {}),
+      ...(share !== undefined ? { shareAmount: exactCost(agg.shareAmount) } : {}),
+      ...(share !== undefined && agg.shareAmountIncludesEstimates
+        ? { shareAmountIncludesEstimates: true } : {}),
       ...(agg.hasAmount ? { amount: exactCost(agg.amount) } : {}),
+      ...(otherAmounts.length > 0 ? { otherAmounts } : {}),
       facts: countOf(agg.facts),
       components,
     };
@@ -528,8 +585,10 @@ export function buildOverview(
     if (sa !== undefined && sb !== undefined && sa !== sb) return sa > sb ? -1 : 1;
     if (sa !== undefined && sb === undefined) return -1;
     if (sa === undefined && sb !== undefined) return 1;
-    const aa = a.amount !== undefined ? BigInt(a.amount.value) : 0n;
-    const ab = b.amount !== undefined ? BigInt(b.amount.value) : 0n;
+    const aa = a.amount !== undefined ? BigInt(a.amount.value)
+      : a.shareAmount !== undefined ? BigInt(a.shareAmount.value) : 0n;
+    const ab = b.amount !== undefined ? BigInt(b.amount.value)
+      : b.shareAmount !== undefined ? BigInt(b.shareAmount.value) : 0n;
     if (aa !== ab) return aa > ab ? -1 : 1;
     return a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model);
   });

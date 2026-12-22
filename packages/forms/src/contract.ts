@@ -847,7 +847,11 @@ export type OverviewBarSegmentView =
       readonly shareOfCapPercent: Percent;
       /** Monthly-allowance share behind it (percent of month). */
       readonly shareOfMonthPercent?: Percent;
+      /** Exact cost over the same facts as the share (never unknown
+       *  while the share is known); `amountIncludesEstimates` marks a
+       *  sum that includes non-at_time estimates. */
       readonly amount?: ExactCost;
+      readonly amountIncludesEstimates?: boolean;
       readonly facts: Count;
     }
   | {
@@ -877,6 +881,18 @@ export interface OverviewWindowBarView {
   /** True when in-window contributors are not fully quantified. */
   readonly incomplete: boolean;
 }
+export interface OverviewOtherAmountView {
+  /**
+   * "estimate": exact sum of full facts priced on one non-at_time
+   * basis (retroactive or fallback) — explicit, but never a total.
+   * "known_subtotal": known-line sum of partial facts on one basis —
+   * a lower bound, shown as "не менее".
+   */
+  readonly kind: "estimate" | "known_subtotal";
+  readonly basis: string;
+  readonly amount: ExactCost;
+  readonly facts: Count;
+}
 export interface OverviewModelView {
   readonly provider: string;
   readonly model: string;
@@ -899,6 +915,15 @@ export interface OverviewModelView {
   readonly share?: Percent;
   /** Known at_time full-fact subtotal for this model. */
   readonly amount?: ExactCost;
+  /** Exact cost over the same facts as `share`: the population the
+   *  share was computed from. Present whenever `share` is. */
+  readonly shareAmount?: ExactCost;
+  /** `shareAmount` includes non-at_time (retroactive/fallback) estimates. */
+  readonly shareAmountIncludesEstimates?: boolean;
+  /** Known money that is not a total, per basis and completeness:
+   *  full non-at_time estimates and partial known-line subtotals.
+   *  Never merged into `amount`. */
+  readonly otherAmounts?: readonly OverviewOtherAmountView[];
   readonly facts: Count;
   readonly components: readonly OverviewComponentView[];
 }
