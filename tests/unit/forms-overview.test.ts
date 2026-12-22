@@ -343,6 +343,42 @@ describe("overview models: share cards with token buckets", () => {
     );
   });
 
+  test("a partial non-at_time sum is a partial estimate, never a guaranteed floor", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [fact({
+        completeness: "partial", knownExactScaledUsd: 999n, exactScaledUsd: undefined,
+        pricingBasis: "retroactive_estimate",
+        unknownLines: [{ kind: "input", unit: "tokens", count: 1n, reason: "unknown_model" }],
+      } as Record<string, unknown>)],
+      factLines: [],
+    }));
+    const card = env.data?.models.data?.[0];
+    assert.deepEqual(
+      (card?.otherAmounts ?? []).map((o) => [o.kind, o.basis, o.amount.value]),
+      [["partial_estimate", "retroactive_estimate", "999"]],
+    );
+  });
+
+  test("an estimate outside the share population stays visible next to a share", () => {
+    const env = buildOverview(NOW, inputs({
+      facts: [
+        fact({}),
+        fact({
+          revisionId: "rev-o2", factId: "fact-o0000002", messageId: "msg-o2",
+          pricingBasis: "fallback_assumption", timestampMs: T0 + 2000,
+        }),
+      ],
+    }));
+    const card = env.data?.models.data?.[0];
+    assert.equal(card?.share?.value, "10000000");
+    assert.equal(card?.shareAmount?.value, EXACT_10PCT.toString());
+    assert.equal(card?.shareAmountIncludesEstimates, undefined);
+    assert.deepEqual(
+      (card?.otherAmounts ?? []).map((o) => [o.kind, o.basis, o.amount.value]),
+      [["estimate", "fallback_assumption", EXACT_10PCT.toString()]],
+    );
+  });
+
   test("a priced zero adds no estimate and no lower bound", () => {
     const env = buildOverview(NOW, inputs({
       facts: [fact({ pricingBasis: "no_usage", exactScaledUsd: 0n })],

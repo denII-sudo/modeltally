@@ -418,7 +418,7 @@ export function buildOverview(
     hasAmount: boolean;
     shareAmount: bigint;
     shareAmountIncludesEstimates: boolean;
-    otherAmounts: Map<string, { kind: "estimate" | "known_subtotal"; basis: string; amount: bigint; facts: number }>;
+    otherAmounts: Map<string, { kind: "estimate" | "partial_estimate" | "known_subtotal"; basis: string; amount: bigint; facts: number }>;
     denominators: Set<string>;
     buckets: Map<OverviewBucket, { tokens: bigint; tokensKnown: boolean; amount: bigint; hasAmount: boolean }>;
   }
@@ -457,7 +457,7 @@ export function buildOverview(
     // Money is never one mixed total: the at_time subtotal, the
     // share population and every other known basis stay separate.
     const addOther = (
-      kind: "estimate" | "known_subtotal",
+      kind: "estimate" | "partial_estimate" | "known_subtotal",
       basis: string,
       amount: bigint,
     ): void => {
@@ -468,10 +468,20 @@ export function buildOverview(
       cur.facts++;
       agg.otherAmounts.set(k, cur);
     };
+    const share = f.completeness === "partial"
+      ? undefined
+      : factQuotaShareScaled(f, inputs.snapshots, tierInfo.tier, inputs.plans);
     if (f.completeness === "partial") {
       partialFacts++;
-      // Known-line sum of a partial fact is a lower bound only.
-      addOther("known_subtotal", f.pricingBasis ?? "unknown", f.knownExactScaledUsd);
+      const basis = f.pricingBasis ?? "unknown";
+      // A partial known-line sum is a guaranteed lower bound only within
+      // the at_time basis; on a retroactive/fallback basis it is a
+      // partial estimate that can sit above or below the real amount.
+      addOther(
+        basis === "at_time" ? "known_subtotal" : "partial_estimate",
+        basis,
+        f.knownExactScaledUsd,
+      );
     } else if (f.pricingBasis === "at_time") {
       // Full at_time is the known-money population (same rule as
       // the spend list): estimates never mix into amounts.
@@ -494,17 +504,16 @@ export function buildOverview(
           agg.buckets.set(bucket, cur);
         }
       }
-    } else if (f.pricingBasis !== "no_usage") {
+    } else if (f.pricingBasis !== "no_usage" && share === undefined) {
       // A non-at_time full sum (retroactive or fallback) is an
-      // estimate: shown on its own basis, never as a total.
+      // estimate: shown on its own basis, never as a total. When the
+      // fact did contribute to the share, shareAmount already covers
+      // it and repeating it here would double-count the same money.
       addOther("estimate", f.pricingBasis, f.exactScaledUsd);
     }
-    if (f.completeness !== "partial") {
-      const share = factQuotaShareScaled(f, inputs.snapshots, tierInfo.tier, inputs.plans);
-      if (share !== undefined) {
-        agg.shareAmount += f.exactScaledUsd;
-        if (f.pricingBasis !== "at_time") agg.shareAmountIncludesEstimates = true;
-      }
+    if (f.completeness !== "partial" && share !== undefined) {
+      agg.shareAmount += f.exactScaledUsd;
+      if (f.pricingBasis !== "at_time") agg.shareAmountIncludesEstimates = true;
     }
     models.set(key, agg);
   }
@@ -553,9 +562,6 @@ export function buildOverview(
     const singleDenominator = agg.denominators.size === 1
       ? ([...agg.denominators][0] as string) : undefined;
     const otherAmounts = [...agg.otherAmounts.values()]
-      // The share's own amount already covers its full-fact population:
-      // do not repeat those estimates as a separate row.
-      .filter((o) => share === undefined || o.kind === "known_subtotal")
       .sort((a, b) => a.kind.localeCompare(b.kind) || a.basis.localeCompare(b.basis))
       .map((o) => ({ kind: o.kind, basis: o.basis, amount: exactCost(o.amount), facts: countOf(o.facts) }));
     return {

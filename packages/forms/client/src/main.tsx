@@ -1681,9 +1681,7 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
   };
   const factsText = () =>
     `${formatCountHuman(card().facts)} ${pluralRu(factsCount(), ["запрос", "запроса", "запросов"])}`;
-  const otherAmountsShown = () =>
-    (card().otherAmounts ?? []).filter((o) =>
-      card().share === undefined || o.kind === "known_subtotal");
+  const otherAmountsShown = () => card().otherAmounts ?? [];
   const basisLabel = (basis: string): string =>
     basis === "retroactive_estimate" ? "тариф на момент чтения"
       : basis === "fallback_assumption" ? "тариф другого источника"
@@ -1727,7 +1725,9 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
         <p class="ov-card-note">
           {o.kind === "known_subtotal"
             ? <>не менее <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{" · известная часть"}</>
-            : <>≈ <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{` · ${basisLabel(o.basis)}`}</>}
+            : o.kind === "partial_estimate"
+              ? <>≈ <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{` · частичная оценка (${basisLabel(o.basis)})`}</>
+              : <>≈ <span title={o.amount.value}>{formatMoneyHuman(o.amount.value)}</span>{` · ${basisLabel(o.basis)}`}</>}
           {` · ${formatCountHuman(o.facts)} ${pluralRu(Number(bigIntOf(o.facts)), ["факт", "факта", "фактов"])}`}
         </p>
       ))}

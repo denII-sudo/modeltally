@@ -884,11 +884,14 @@ export interface OverviewWindowBarView {
 export interface OverviewOtherAmountView {
   /**
    * "estimate": exact sum of full facts priced on one non-at_time
-   * basis (retroactive or fallback) — explicit, but never a total.
-   * "known_subtotal": known-line sum of partial facts on one basis —
+   * basis (retroactive or fallback) outside the share population —
+   * explicit, but never a total.
+   * "partial_estimate": known-line sum of partial facts on a
+   * non-at_time basis — a partial estimate, not a guaranteed floor.
+   * "known_subtotal": known-line sum of partial at_time facts —
    * a lower bound, shown as "не менее".
    */
-  readonly kind: "estimate" | "known_subtotal";
+  readonly kind: "estimate" | "partial_estimate" | "known_subtotal";
   readonly basis: string;
   readonly amount: ExactCost;
   readonly facts: Count;
