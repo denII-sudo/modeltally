@@ -10,7 +10,7 @@ import {
   type DeviceOutcomeCountView, type ModelAliasView, type ModelCardData,
   type ModelListData, type ModelListItemView, type ModelPrivacyView, type ModelRateView,
   type ModelRecommendationView, type ModelTermsView, type PeakMultiplierView,
-  type PlanCoverageView, type Provenance, type QuotaDenominator, type Section,
+  type Percent, type PlanCoverageView, type Provenance, type QuotaDenominator, type Section,
   type TokenKind,
 } from "./contract.js";
 import {
@@ -721,6 +721,25 @@ function buildPlanCoverage(
       catalogSnap = snap;
     }
   }
+  // Share next to spend, by the overview's rules: computed over the
+  // selected facts (same to-now cutoff as the list and spend), only
+  // when a denominator is computable, and absent (never zero) when
+  // the core cannot resolve this model's share.
+  let share: Percent | undefined;
+  if (denominator !== undefined) {
+    try {
+      const rows = computedModelShares({
+        facts: inputs.facts.filter((f) => f.timestampMs <= nowMs),
+        snapshots: inputs.trustedSnapshots,
+        tierKey: tier,
+        plans: inputs.plans,
+      });
+      const row = rows.find((r) => r.providerId === provider && r.modelId === model);
+      if (row !== undefined) share = percent(row.computedSharePercentScaled);
+    } catch {
+      share = undefined;
+    }
+  }
   return knownSection<PlanCoverageView>({
     provider,
     ...(isOpaqueId(covering.id) ? { episodeId: covering.id } : {}),
@@ -728,6 +747,7 @@ function buildPlanCoverage(
     ...(denominator !== undefined ? { denominator } : {}),
     ...(denominatorSource !== undefined ? { denominatorSource } : {}),
     ...(recordedUnusable ? { denominatorRecordedUnusable: true } : {}),
+    ...(share !== undefined ? { share } : {}),
   }, opts(nowMs, asOfMs, {
     provenance: {
       ...snapshotProvenance(catalogSnap),

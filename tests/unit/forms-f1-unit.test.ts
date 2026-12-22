@@ -565,6 +565,52 @@ describe("model card existence, coverage and plan denominator (Sol majors 3-4)",
     assert.equal(coverage?.denominatorRecordedUnusable, true);
   });
 
+  const sharePlan = () => [{
+    id: "plan-unit-9", providerId: "opencode-go", tierKey: "go",
+    versions: [{
+      id: "pv-unit-9", version: 1, monthlyPriceUsdMicros: 1_000_000n,
+      effectiveFromMs: 0, kind: "subscription", tierKey: "go", windows: [],
+    }],
+  }] as never;
+  const shareFact = (overrides: Record<string, unknown> = {}) => ({
+    factId: "factunit0009",
+    revisionId: "rev-unit-9",
+    deviceId: "device-unit-1",
+    messageId: "msg-unit-9",
+    providerId: "opencode-go",
+    modelId: "model-t",
+    timestampMs: T0,
+    snapshotId: "snap-unit-9",
+    pricingBasis: "at_time",
+    completeness: "full",
+    exactScaledUsd: 500_000n * 10_000_000_000n,
+    unknownLines: [],
+    algoVersion: "pricegen-test",
+    normVersion: "normgen-test",
+    ...overrides,
+  });
+  const shareInputs = (facts: unknown[]) => ({
+    trustedSnapshots: snapModels(), archivedSnapshots: [], latestSnapshots: snapModels(),
+    facts, plans: sharePlan(), invalidPlanVersionIds: [],
+    outcomes: [], outcomesTruncated: false, outcomeModelKeys: [], residuals: [],
+    deviceId: "device-unit-1", privacyLayers: [],
+    unpricedFacts: [], unpricedTruncated: false,
+  }) as never;
+
+  test("plan coverage carries the model's computed share when the denominator resolves", () => {
+    const env = buildModelCard(NOW, shareInputs([shareFact()]), "opencode-go", "model-t",
+      { kind: "ok", asOfMs: NOW } as never);
+    // $0.50 of a $10 monthly allowance = 5%.
+    assert.equal(env.data?.planCoverage.data?.share?.value, "5000000");
+  });
+
+  test("plan coverage omits share (never zero) when it cannot be computed", () => {
+    // The fact has no snapshot, so its quota share does not resolve.
+    const env = buildModelCard(NOW, shareInputs([shareFact({ snapshotId: undefined })]),
+      "opencode-go", "model-t", { kind: "ok", asOfMs: NOW } as never);
+    assert.equal(env.data?.planCoverage.data?.share, undefined);
+  });
+
   test("privacy and recommendation share the outcomes population; outer coverage never exceeds spend", () => {
     const plans = [{
       id: "plan-unit-9", providerId: "opencode-go", tierKey: "go",

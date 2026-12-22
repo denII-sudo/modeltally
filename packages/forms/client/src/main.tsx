@@ -732,6 +732,12 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
       </details>
       <section aria-label="Spend">
         <h2>Расход</h2>
+        <Show
+          when={data()?.planCoverage.data?.share}
+          fallback={<p>Доля квоты этой модели: неизвестно</p>}
+        >
+          {(share) => <p>Доля квоты этой модели: {formatPercentHuman(share().value)}</p>}
+        </Show>
         <EnvelopeMessages env={spend() ?? props.env} />
         <Show when={(spend()?.data?.groups ?? []).length > 0} fallback={
           spend()?.completeness === "known" ? <p>Для этой модели нет оценённого использования.</p>

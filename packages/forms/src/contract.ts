@@ -533,6 +533,10 @@ export interface PlanCoverageView {
    *  core resolver treats it as missing — never falls through to
    *  the catalog denominator. */
   readonly denominatorRecordedUnusable?: boolean;
+  /** This model's computed share of the monthly allowance over the
+   *  selected facts (same rules as the overview: only when the
+   *  denominator is computable, never a fabricated 0). */
+  readonly share?: Percent;
 }
 export interface ModelCardData {
   readonly identity: Section<ModelIdentityView>;
