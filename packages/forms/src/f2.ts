@@ -204,7 +204,7 @@ export function buildModelList(
       .map((p) => ({ kind: p.kind, rate: listRate(p.micros, p.unit) }));
   };
 
-  const byKey = new Map<string, { item: ModelListItemView; fetchedAtMs: number }>();
+  const byKey = new Map<string, { item: ModelListItemView; fetchedAtMs: number; used: boolean }>();
   for (const snap of currentSnapshots) {
     for (const m of snap.models) {
       if (sel.provider !== undefined && m.providerId !== sel.provider) continue;
@@ -221,6 +221,9 @@ export function buildModelList(
       const prices = pricesOf(m);
       byKey.set(key, {
         fetchedAtMs: snap.fetchedAtMs,
+        // The list is a usage view, not a mirror of the whole catalog:
+        // the snapshot carries thousands of models with no facts.
+        used: agg !== undefined || share !== undefined,
         item: {
           provider: m.providerId,
           model: m.modelId,
@@ -238,6 +241,7 @@ export function buildModelList(
     }
   }
   const all = [...byKey.values()]
+    .filter((e) => e.used)
     .map((e) => e.item)
     .sort((a, b) =>
       a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));

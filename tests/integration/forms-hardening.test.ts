@@ -184,7 +184,10 @@ describe("hardening: hostile redaction and envelope invariants", () => {
       // Hostile catalog entries are dropped, never listed.
       const list = await getJson(started.origin, "/api/v1/models");
       const models = list.env.data.items.data.map((m: any) => m.model);
-      assert.equal(models.includes("zen-model"), true);
+      // Usage view: used models are listed, hostile and unused
+      // catalog-only entries are not.
+      assert.equal(models.includes("model-a"), true);
+      assert.equal(models.includes("zen-model"), false);
       assert.ok(models.every((m: string) => !m.includes("SECRET")));
 
       // Copied commands use placeholders only (spend audit command).

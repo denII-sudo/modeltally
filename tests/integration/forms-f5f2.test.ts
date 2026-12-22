@@ -163,7 +163,9 @@ describe("F2 model list and card", () => {
       assert.equal(list.status, 200);
       assertNoSecrets(list.body);
       const items = list.env.data.items.data;
-      assert.equal(items.length, 3);
+      // The list is a usage view: catalog models with no facts are not
+      // listed (the snapshot carries thousands of them).
+      assert.equal(items.length, 2);
       const byModel = new Map<string, any>(items.map((i: any) => [i.model, i]));
       assert.equal(byModel.get("model-a").era, "paid");
       assert.equal(byModel.get("model-b").era, "free");
@@ -177,8 +179,7 @@ describe("F2 model list and card", () => {
       assert.deepEqual(byModel.get("model-a").prices.map((p: any) => p.kind), ["input", "output"]);
       assert.equal(byModel.get("model-a").prices[0].rate.value, "1000000");
       assert.equal(byModel.get("model-b").facts, "1");
-      assert.equal(byModel.get("model-c").facts, "0");
-      assert.equal("amount" in byModel.get("model-c"), false);
+      assert.equal(byModel.has("model-c"), false);
 
       const card = await getJson(started.origin, "/api/v1/models/opencode-go/model-a");
       assert.equal(card.status, 200);

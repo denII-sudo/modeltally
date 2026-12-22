@@ -682,7 +682,9 @@ function ModelsView(props: { readonly route: ParsedRoute; readonly env: ViewEnve
                 <th scope="col">Расход (exact scaled USD)</th><th scope="col">Знаменатель (USD micros)</th>
               </tr></thead>
               <tbody>
-                {items().map((m) => (
+                {items().filter((m) =>
+                  m.share !== undefined || m.amount !== undefined || m.denominator !== undefined,
+                ).map((m) => (
                   <tr>
                     <td><code>{m.model}</code></td>
                     <td>{m.share !== undefined ? <code>{m.share.value}</code> : "—"}</td>
