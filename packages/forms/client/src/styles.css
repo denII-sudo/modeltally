@@ -87,6 +87,7 @@ nav.primary a[aria-current="page"] {
   box-shadow: inset 3px 0 0 var(--accent);
 }
 main { flex: 1 1 auto; padding: 1.5rem clamp(1rem, 3vw, 2.5rem) 4rem; min-width: 0; max-width: 92rem; }
+.refresh-row { display: flex; justify-content: flex-end; margin: 0 0 0.75rem; }
 
 a:focus-visible, button:focus-visible, input:focus-visible, select:focus-visible,
 summary:focus-visible, main:focus-visible {

@@ -1678,6 +1678,8 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
   const factsCount = () => {
     try { return Number(BigInt(card().facts)); } catch { return 0; }
   };
+  const factsText = () =>
+    `${formatCountHuman(card().facts)} ${pluralRu(factsCount(), ["запрос", "запроса", "запросов"])}`;
   return (
     <article class="ov-card">
       <Show when={card().hostAllowed === "denied"}>
@@ -1688,17 +1690,23 @@ function OverviewModelCard(props: { readonly card: OverviewModelView }) {
       </h3>
       <p class="ov-card-provider">{providerLabelRu(card().provider)}</p>
       <p class="ov-card-share">
-        <Show when={card().share !== undefined} fallback={<>доля квоты неизвестна</>}>
-          {formatPercentHuman(card().share?.value ?? "")}
-          {" квоты"}
-        </Show>
+        {card().amount !== undefined
+          ? <span title={card().amount?.value}>{formatMoneyHuman(card().amount?.value ?? "")}</span>
+          : card().share !== undefined
+            ? <>{formatPercentHuman(card().share?.value ?? "")}{" квоты"}</>
+            : factsText()}
       </p>
       <p class="ov-card-sub">
-        <Show when={card().amount !== undefined} fallback={<>сумма неизвестна</>}>
-          <span title={card().amount?.value}>{formatMoneyHuman(card().amount?.value ?? "")}</span>
-        </Show>
-        {" · "}
-        {`${formatCountHuman(card().facts)} ${pluralRu(factsCount(), ["запрос", "запроса", "запросов"])}`}
+        {card().amount !== undefined
+          ? <>
+              {card().share !== undefined
+                ? <>{formatPercentHuman(card().share?.value ?? "")}{" квоты · "}</>
+                : null}
+              {factsText()}
+            </>
+          : card().share !== undefined
+            ? <>сумма не оценена · {factsText()}</>
+            : <>расход не оценён</>}
       </p>
       <Show when={(card().components ?? []).length > 0} fallback={
         <p class="ov-card-note">Состав счёта по видам токенов неизвестен.</p>
@@ -2591,13 +2599,19 @@ function TransferView(props: { readonly route: ParsedRoute; readonly env: ViewEn
 
 function RouteView(props: { readonly route: ParsedRoute }) {
   const [state, setState] = createSignal<FetchState>({ kind: "loading" });
-  // Fetch the routed envelope once per route change; late responses
-  // for a previous route are discarded via the effect cleanup.
+  // Re-read the sidecar on every route change, on demand and when the
+  // tab becomes visible again. The server is the only reader; nothing
+  // here leaves loopback or touches the internet.
+  const [refreshTick, setRefreshTick] = createSignal(0);
   createEffect(() => {
     const route = props.route;
+    refreshTick();
     setState({ kind: "loading" });
     let cancelled = false;
-    fetch(apiPathForRoute(route), { headers: { Accept: "application/json" } })
+    fetch(apiPathForRoute(route), {
+      headers: { Accept: "application/json" },
+      cache: "no-store",
+    })
       .then(async (res) => {
         const body: unknown = await res.json().catch(() => undefined);
         if (cancelled) return;
@@ -2609,6 +2623,13 @@ function RouteView(props: { readonly route: ParsedRoute }) {
       })
       .catch(() => { if (!cancelled) setState({ kind: "network_error" }); });
     onCleanup(() => { cancelled = true; });
+  });
+  createEffect(() => {
+    const onVisible = () => {
+      if (document.visibilityState === "visible") setRefreshTick((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    onCleanup(() => document.removeEventListener("visibilitychange", onVisible));
   });
   const envelope = createMemo(() =>
     state().kind === "envelope"
@@ -2670,13 +2691,20 @@ function RouteView(props: { readonly route: ParsedRoute }) {
   // envelope value; an eagerly evaluated IIFE child would capture
   // the initial loading state forever (the round-5 Loading bug).
   return (
-    <Switch fallback={
-      <p role="status">{state().kind === "loading" ? "Loading…" : "The data could not be loaded."}</p>
-    }>
-      <Match when={envelope()} keyed>
-        {(env) => renderEnvelope(env)}
-      </Match>
-    </Switch>
+    <>
+      <p class="refresh-row">
+        <button type="button" onClick={() => setRefreshTick((n) => n + 1)}>
+          Обновить из базы
+        </button>
+      </p>
+      <Switch fallback={
+        <p role="status">{state().kind === "loading" ? "Loading…" : "The data could not be loaded."}</p>
+      }>
+        <Match when={envelope()} keyed>
+          {(env) => renderEnvelope(env)}
+        </Match>
+      </Switch>
+    </>
   );
 }
 
