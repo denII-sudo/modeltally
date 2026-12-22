@@ -15,6 +15,7 @@ import type {
 import {
   isoToWallInput, localOffsetEastMinutes, wallTimeToIso,
 } from "../../src/datetime.js";
+import { validTokenValue } from "../../src/selector-rules.js";
 import {
   formatCountHuman, formatFactor, formatMoneyHuman, formatPercentHuman,
   formatTokensHuman, formatUsdMicrosHuman, pluralRu,
@@ -594,6 +595,18 @@ function ModelsView(props: { readonly route: ParsedRoute; readonly env: ViewEnve
   const data = () => props.env.data;
   const items = () => data()?.items.data ?? [];
   const [provider, setProvider] = createSignal(props.route.query["provider"] ?? "");
+  // Provider choices come from the list data itself (plus the active
+  // filter, so it stays selected on a filtered page). The input stays
+  // free text, but only a bounded token is ever sent to the server.
+  const providerOptions = () => {
+    const seen = new Set<string>();
+    for (const m of items()) if (validTokenValue(m.provider)) seen.add(m.provider);
+    const current = props.route.query["provider"];
+    if (current !== undefined && validTokenValue(current)) seen.add(current);
+    return [...seen].sort((a, b) => a.localeCompare(b));
+  };
+  const providerTrimmed = () => provider().trim();
+  const providerInvalid = () => providerTrimmed() !== "" && !validTokenValue(providerTrimmed());
   // Host eligibility is unreported in standalone v2: the column only
   // appears when a restriction is actually reported, never as a
   // first-class audit block.
@@ -606,14 +619,27 @@ function ModelsView(props: { readonly route: ParsedRoute; readonly env: ViewEnve
         class="filters"
         onSubmit={(ev: SubmitEvent) => {
           ev.preventDefault();
+          if (providerInvalid()) return;
           const params: Record<string, string> = {};
-          if (provider().trim() !== "") params["provider"] = provider().trim();
+          if (providerTrimmed() !== "") params["provider"] = providerTrimmed();
           window.location.hash = buildHash(["models"], params);
         }}
       >
         <label for="models-provider">Провайдер
-          <input id="models-provider" type="text" value={provider()} onInput={(ev) => setProvider((ev.target as HTMLInputElement).value)} />
+          <input
+            id="models-provider"
+            type="text"
+            list="models-provider-options"
+            value={provider()}
+            onInput={(ev) => setProvider((ev.target as HTMLInputElement).value)}
+          />
+          <datalist id="models-provider-options">
+            {providerOptions().map((p) => <option value={p} />)}
+          </datalist>
         </label>
+        <Show when={providerInvalid()}>
+          <span class="badge badge-danger">Недопустимое имя провайдера</span>
+        </Show>
         <button type="submit">Фильтровать</button>
       </form>
       <Show when={data()?.items.data !== undefined} fallback={<EnvelopeMessages env={data()?.items ?? props.env} />}>
