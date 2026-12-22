@@ -1776,6 +1776,8 @@ function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
         return <>Сохранённого наблюдения провайдера нет. Ниже — только расчёт ModelTally по сохранённым фактам; остаток не показываем.</>;
       case "stale":
         return <>Наблюдение провайдера устарело: сброс уже прошёл. Живого остатка нет — цифры относятся к моменту наблюдения.</>;
+      case "observation_old":
+        return <>Наблюдение провайдера не обновлялось{h.observedAtMs !== undefined ? <>: {formatAgeAgo(h.observedAtMs, nowMs())}</> : null} — совет не даю. Запусти <code>modeltally reconcile</code> для свежих данных.</>;
       case "partial":
         return <>Часть окон неизвестна — совет не даю. Смотрите плитки окон и состав квоты ниже.</>;
       case "reset_soon":
@@ -1804,7 +1806,11 @@ function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
             : "Сохранённые данные"}
           {" · "}
           <span class="badge">{completenessWord(completeness())}</span>
-          {hint()?.kind === "stale" ? <span class="badge">устарело</span> : null}
+          {data()?.windows.freshness === "stale"
+            ? <span class="badge badge-danger">устарело</span>
+            : data()?.windows.freshness === "may_be_stale"
+              ? <span class="badge">может быть устарело</span>
+              : hint()?.kind === "stale" ? <span class="badge">устарело</span> : null}
         </p>
         <Show when={hintText() !== null}>
           <p class="ov-hint" role="status">{hintText()}</p>

@@ -113,6 +113,11 @@ function buildHint(
     ...(driver.resetsAtMs !== undefined ? { resetsAtMs: driver.resetsAtMs } : {}),
     observedAtMs: driver.observedAtMs,
   };
+  // Data integrity suppresses advice (pill rule): an aged observation
+  // is a data notice, not a reason to switch or wait.
+  if (windows.freshness === "stale" || windows.freshness === "may_be_stale") {
+    return hintSection({ ...base, kind: "observation_old" }, false);
+  }
   // Data integrity suppresses advice (pill rule): an unknown window
   // in the driver's scope means the picture is partial.
   const scopePartial = rows.some((r) =>

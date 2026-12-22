@@ -818,7 +818,7 @@ export interface OverviewWindowView {
   readonly resetPassed?: boolean;
 }
 export type OverviewHintKind =
-  | "no_data" | "stale" | "partial" | "reset_soon" | "tight" | "ok";
+  | "no_data" | "stale" | "observation_old" | "partial" | "reset_soon" | "tight" | "ok";
 export interface OverviewHintView {
   readonly kind: OverviewHintKind;
   readonly windowKey?: string;

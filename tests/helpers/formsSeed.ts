@@ -1,4 +1,4 @@
-/* eslint-disable @typescript-eslint/no-explicit-any -- shared forms-F5/F2/F4/F3 seed helpers */
+﻿/* eslint-disable @typescript-eslint/no-explicit-any -- shared forms-F5/F2/F4/F3 seed helpers */
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { mkdirSync } from "node:fs";
@@ -32,7 +32,7 @@ export const RULE_CONFLICT_B = "rule-conflict-b01";
 export const OBS_ID = createUlid(NOW - 3_600_000, new Uint8Array(10).fill(4));
 
 export function tmpRoot(): string {
-  // Temp/opencode root (design §6.1) with cleanup via the shared
+  // Temp/opencode root (design В§6.1) with cleanup via the shared
   // makeTempDir after-hook (PR #42): no forms-* dirs survive a run.
   mkdirSync(join(tmpdir(), "opencode"), { recursive: true });
   return makeTempDir("forms-f2345-");
@@ -161,7 +161,7 @@ export function seedMain(path: string): void {
       });
       opened.store.saveResidualObservation(tx, {
         id: OBS_ID, accountScope: "opencode-go", kind: "observed",
-        observedAtMs: NOW - 3_600_000,
+        observedAtMs: NOW - 60_000,
         payloadJson: JSON.stringify({
           windows: [
             { key: "monthly", percent: 42, resetsAtMs: NOW + DAY, status: "ok" },
@@ -278,7 +278,7 @@ export function seedDerived(path: string): void {
       opened.store.saveSnapshot(tx, snapshot(SNAPSHOT_ID, T0, "hash-a"));
       opened.store.saveResidualObservation(tx, {
         id: OBS_ID, accountScope: "opencode-go", kind: "observed",
-        observedAtMs: NOW - 3_600_000,
+        observedAtMs: NOW - 60_000,
         payloadJson: JSON.stringify({
           windows: [
             { key: "rolling", percent: 5, resetsAtMs: NOW + 3_600_000, status: "ok" },

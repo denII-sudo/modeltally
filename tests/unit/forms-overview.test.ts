@@ -1,4 +1,4 @@
-import assert from "node:assert/strict";
+﻿import assert from "node:assert/strict";
 import { describe, test } from "node:test";
 
 import type { PricedFact } from "../../src/core/ports.js";
@@ -53,7 +53,7 @@ function line(factId: string, kind: string, tokens: bigint, amount: bigint,
 function residual(overrides: Record<string, unknown> = {}): never {
   return {
     observationId: "obs-o-0001", accountScope: "opencode-go", kind: "observed",
-    observedAtMs: NOW - 3_600_000, windowKey: "monthly",
+    observedAtMs: NOW - 60_000, windowKey: "monthly",
     percentScaled: 42_000_000n, // 42%
     resetsAtMs: NOW + 86_400_000,
     status: "ok", payloadPercent: undefined,
@@ -107,6 +107,16 @@ describe("overview hint: cautious, integrity suppresses advice", () => {
     assert.equal(hint?.kind, "ok");
     assert.equal(hint?.windowKey, "monthly");
     assert.equal(hint?.remainingUpperBoundPercent?.value, "58000000");
+  });
+
+  test("aged observation -> data notice, never advice", () => {
+    const env = buildOverview(NOW, inputs({
+      residuals: [residual({ observedAtMs: NOW - 2 * 3_600_000 })],
+    }));
+    const hint = env.data?.hint.data;
+    assert.equal(hint?.kind, "observation_old");
+    assert.equal("tightLevel" in (hint ?? {}), false);
+    assert.equal(env.data?.windows.freshness, "stale");
   });
 
   test("no observations -> no_data", () => {

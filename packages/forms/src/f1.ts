@@ -215,9 +215,18 @@ export function buildQuota(nowMs: number, inputs: ReportInputs): ViewEnvelope<Qu
     });
   }
   const observedTimes = new Set(windowRows.map((r) => r.observedAtMs));
+  // Age policy matches the plugin defaults: 5 min TTL, 1 h hard stale.
+  // A week-old observation must never look current.
+  const OBSERVATION_TTL_MS = 300_000;
+  const OBSERVATION_HARD_STALE_MS = 3_600_000;
+  const newestObservedAt = windowRows.reduce((max, r) => Math.max(max, r.observedAtMs), 0);
+  const newestAgeMs = newestObservedAt > 0 ? nowMs - newestObservedAt : undefined;
   const windowsFreshness = windowRows.length === 0
     ? "not_applicable" as const
-    : windowRows.some((r) => r.resetPassed === true) ? "may_be_stale" as const : "unknown" as const;
+    : windowRows.some((r) => r.resetPassed === true) ? "may_be_stale" as const
+    : newestAgeMs !== undefined && newestAgeMs > OBSERVATION_HARD_STALE_MS ? "stale" as const
+    : newestAgeMs !== undefined && newestAgeMs > OBSERVATION_TTL_MS ? "may_be_stale" as const
+    : "fresh" as const;
   const windowsOpts: EnvelopeOptions = {
     ...sectionOpts(nowMs, { provenance: { sourceKinds: ["provider_usage", "sidecar"] }, notices, freshness: windowsFreshness }),
     ...(observedTimes.size === 1 ? { observedAtMs: [...observedTimes][0] } : {}),
