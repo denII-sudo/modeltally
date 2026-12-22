@@ -33,20 +33,21 @@ export function formatPercentHuman(scaled: string): string {
   return `${negative ? "−" : ""}${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}%`;
 }
 
-/** Money from exact scaled USD: `$25,86`, below a cent `$0,004`. */
+/** Money from exact scaled USD: `$25,86`, below a cent `$0,004`.
+ *  exact_scaled_usd is micros × 10^10, so cents = value / 10^14. */
 export function formatMoneyHuman(scaledExact: string): string {
   let value: bigint;
   try { value = BigInt(scaledExact); } catch { return scaledExact; }
   const negative = value < 0n;
   const abs = negative ? -value : value;
-  const cents = roundHalfEvenDiv(abs, 100_000_000n);
+  const cents = roundHalfEvenDiv(abs, 100_000_000_000_000n);
   const sign = negative && abs !== 0n ? "−" : "";
   if (cents >= 1n) {
     const dollars = cents / 100n;
     const rest = (cents % 100n).toString().padStart(2, "0");
     return rest === "00" ? `${sign}$${groupInt(dollars)}` : `${sign}$${groupInt(dollars)},${rest}`;
   }
-  const thousandths = roundHalfEvenDiv(abs, 10_000_000n);
+  const thousandths = roundHalfEvenDiv(abs, 10_000_000_000_000n);
   if (thousandths > 0n) return `${sign}$0,${thousandths.toString().padStart(3, "0")}`;
   return abs === 0n ? "$0" : "<$0,001";
 }

@@ -19,9 +19,10 @@ describe("human formatter: one ru-RU shape for the whole client", () => {
   });
 
   test("money: cents with comma, sub-cent three decimals, never a raw scaled string", () => {
-    assert.equal(formatMoneyHuman("258600000000"), "$25,86");
-    assert.equal(formatMoneyHuman("10000000000"), "$1");
-    assert.equal(formatMoneyHuman("40000000"), "$0,004");
+    // exact_scaled_usd is micros x 10^10: $25,86 = 2 586e14.
+    assert.equal(formatMoneyHuman("258600000000000000"), "$25,86");
+    assert.equal(formatMoneyHuman("10000000000000000"), "$1");
+    assert.equal(formatMoneyHuman("40000000000000"), "$0,004");
     assert.equal(formatMoneyHuman("0"), "$0");
     assert.equal(formatMoneyHuman("1"), "<$0,001");
     assert.equal(formatMoneyHuman("not-a-number"), "not-a-number");
