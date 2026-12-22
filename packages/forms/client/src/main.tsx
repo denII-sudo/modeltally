@@ -577,13 +577,35 @@ function TriStateText(props: { readonly value: boolean | null | undefined }) {
   return <span>{props.value === true ? "yes" : props.value === false ? "no" : "unknown"}</span>;
 }
 
+const ERA_RU: Record<string, string> = {
+  free: "бесплатная",
+  paid: "платная",
+  unknown: "неизвестно",
+};
+
+function priceLineRu(prices: readonly { readonly kind: TokenKind; readonly rate: { readonly value: string; readonly perUnit: string } }[] | undefined): string {
+  if (prices === undefined || prices.length === 0) return "цена неизвестна";
+  const label: Partial<Record<TokenKind, string>> = {
+    input: "вход", cache_read: "чтение кэша", cache_write: "запись кэша",
+    output: "выход", reasoning: "рассуждения",
+  };
+  return prices.map((p) =>
+    `${label[p.kind] ?? p.kind} ${formatUsdMicrosHuman(p.rate.value)}${p.rate.perUnit === "tokens" ? "" : `/${p.rate.perUnit}`}`,
+  ).join(" · ") + " за 1M";
+}
+
 function ModelsView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelope<ModelListData> }) {
   const data = () => props.env.data;
+  const items = () => data()?.items.data ?? [];
   const [provider, setProvider] = createSignal(props.route.query["provider"] ?? "");
+  // Host eligibility is unreported in standalone v2: the column only
+  // appears when a restriction is actually reported, never as a
+  // first-class audit block.
+  const anyHostReported = () => items().some((m) => m.hostAllowed !== "unreported");
   return (
     <>
       <EnvelopeMessages env={props.env} />
-      <p>Current catalog at read time. Host eligibility is unreported in standalone v1.</p>
+      <p>Текущий каталог на момент чтения. Доступность моделей у хоста в standalone-режиме не сообщается.</p>
       <form
         class="filters"
         onSubmit={(ev: SubmitEvent) => {
@@ -593,37 +615,69 @@ function ModelsView(props: { readonly route: ParsedRoute; readonly env: ViewEnve
           window.location.hash = buildHash(["models"], params);
         }}
       >
-        <label for="models-provider">Provider
+        <label for="models-provider">Провайдер
           <input id="models-provider" type="text" value={provider()} onInput={(ev) => setProvider((ev.target as HTMLInputElement).value)} />
         </label>
-        <button type="submit">Filter</button>
+        <button type="submit">Фильтровать</button>
       </form>
       <Show when={data()?.items.data !== undefined} fallback={<EnvelopeMessages env={data()?.items ?? props.env} />}>
-        <Show when={(data()?.items.data ?? []).length > 0} fallback={<p>No models in the current catalog.</p>}>
+        <Show when={items().length > 0} fallback={<p>В текущем каталоге нет моделей.</p>}>
           <table>
-            <caption>Models</caption>
+            <caption>Модели</caption>
             <thead><tr>
-              <th scope="col">Provider</th><th scope="col">Model</th>
-              <th scope="col">Era</th><th scope="col">Host eligibility</th>
+              <th scope="col">Провайдер</th><th scope="col">Модель</th>
+              <th scope="col">Тип</th><th scope="col">Цена за 1M</th>
+              <th scope="col">Расход</th><th scope="col">Доля квоты</th>
+              <th scope="col">Запросы</th>
+              <Show when={anyHostReported()}><th scope="col">Хост</th></Show>
             </tr></thead>
             <tbody>
-              {(data()?.items.data ?? []).map((m) => (
+              {items().map((m) => (
                 <tr>
                   <td>{m.provider}</td>
                   <td><a href={buildHash(["models", m.provider, m.model])}>{m.model}</a></td>
-                  <td>{m.era}</td>
-                  <td>{m.hostAllowed === "unreported" ? "unreported" : m.hostAllowed}</td>
+                  <td>{ERA_RU[m.era] ?? m.era}</td>
+                  <td>{priceLineRu(m.prices)}</td>
+                  <td>{m.amount !== undefined
+                    ? <span title={m.amount.value}>{formatMoneyHuman(m.amount.value)}</span>
+                    : "неизвестно"}</td>
+                  <td>{m.share !== undefined ? formatPercentHuman(m.share.value) : "неизвестно"}</td>
+                  <td>{formatCountHuman(m.facts)}</td>
+                  <Show when={anyHostReported()}>
+                    <td>{m.hostAllowed === "allowed" ? "разрешена"
+                      : m.hostAllowed === "denied" ? "не разрешена" : "не сообщается"}</td>
+                  </Show>
                 </tr>
               ))}
             </tbody>
           </table>
+          <details>
+            <summary>Точные значения</summary>
+            <table>
+              <caption>Сырые значения строк списка</caption>
+              <thead><tr>
+                <th scope="col">Модель</th><th scope="col">Доля квоты (scaled)</th>
+                <th scope="col">Расход (exact scaled USD)</th><th scope="col">Знаменатель (USD micros)</th>
+              </tr></thead>
+              <tbody>
+                {items().map((m) => (
+                  <tr>
+                    <td><code>{m.model}</code></td>
+                    <td>{m.share !== undefined ? <code>{m.share.value}</code> : "—"}</td>
+                    <td>{m.amount !== undefined ? <code>{m.amount.value}</code> : "—"}</td>
+                    <td>{m.denominator !== undefined ? <code>{m.denominator.value}</code> : "—"}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </details>
         </Show>
         <Show when={data()?.nextPage !== undefined}>
           <p>
             <a href={buildHash(["models"], {
               ...(props.route.query["provider"] !== undefined ? { provider: props.route.query["provider"] as string } : {}),
               page: data()?.nextPage as string,
-            })}>Next page</a>
+            })}>Следующая страница</a>
           </p>
         </Show>
       </Show>

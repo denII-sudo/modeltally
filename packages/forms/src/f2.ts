@@ -6,12 +6,17 @@
 // blocks, labelled as such by the envelope times.
 
 import {
-  countOf, isOpaqueId, isTokenKind, isTokenUnit, listRate, percent,
+  countOf, exactCost, isOpaqueId, isTokenKind, isTokenUnit, listRate, percent,
   type DeviceOutcomeCountView, type ModelAliasView, type ModelCardData,
   type ModelListData, type ModelListItemView, type ModelPrivacyView, type ModelRateView,
   type ModelRecommendationView, type ModelTermsView, type PeakMultiplierView,
   type PlanCoverageView, type Provenance, type QuotaDenominator, type Section,
+  type TokenKind,
 } from "./contract.js";
+import {
+  computedModelShares, resolveFactDenominator,
+} from "../../../src/core/reconcile.js";
+import { resolveReportTier } from "../../../src/core/report-read.js";
 import {
   aggregateEnvelope, knownSection, makeNotice, makeUnknown, partialSection,
   unknownSection, type EnvelopeOptions,
@@ -141,7 +146,65 @@ export function buildModelList(
   // last_seen_at: a refetch of old content refreshes last_seen_at
   // only and must not resurrect a model a newer snapshot removed.
   const currentSnapshots = snapshotsInEffectAt(inputs.trustedSnapshots, nowMs);
-  const byKey = new Map<string, ModelListItemView>();
+
+  // Per-model spend, share and denominator over the selected facts:
+  // the same rules as the overview cards and the spend list. Amounts
+  // count only full at_time facts; a share needs a computable
+  // denominator, so it is omitted (never zero) when unknown.
+  const tierInfo = resolveReportTier(inputs.plans, undefined, nowMs);
+  const selectedFacts = inputs.facts.filter((f) => f.timestampMs <= nowMs);
+  let shareByModel = new Map<string, bigint>();
+  try {
+    const shares = computedModelShares({
+      facts: selectedFacts, snapshots: inputs.trustedSnapshots,
+      tierKey: tierInfo.tier, plans: inputs.plans,
+    });
+    shareByModel = new Map(shares.map((s) => [`${s.providerId}\u0000${s.modelId}`, s.computedSharePercentScaled]));
+  } catch {
+    shareByModel = new Map();
+  }
+  interface ListAgg {
+    facts: number;
+    amount: bigint;
+    hasAmount: boolean;
+    denominators: Set<string>;
+  }
+  const aggByKey = new Map<string, ListAgg>();
+  for (const f of selectedFacts) {
+    if (f.providerId === undefined || f.modelId === undefined) continue;
+    const key = `${f.providerId}\u0000${f.modelId}`;
+    const agg = aggByKey.get(key) ?? {
+      facts: 0, amount: 0n, hasAmount: false, denominators: new Set<string>(),
+    };
+    agg.facts++;
+    const deno = resolveFactDenominator(f, inputs.trustedSnapshots, tierInfo.tier, inputs.plans);
+    if (deno.kind === "episode_override" || deno.kind === "catalog_snapshot") {
+      agg.denominators.add(deno.denominatorUsdMicros.toString());
+    }
+    if (f.completeness === "full" && f.pricingBasis === "at_time") {
+      agg.amount += f.exactScaledUsd;
+      agg.hasAmount = true;
+    }
+    aggByKey.set(key, agg);
+  }
+
+  // Base-tier price per (kind, unit): the list column is the entry
+  // price; the full tier ladder lives on the model card.
+  const pricesOf = (m: CatalogModel): { kind: TokenKind; rate: ReturnType<typeof listRate> }[] => {
+    const byKind = new Map<string, { kind: TokenKind; micros: bigint; unit: ReturnType<typeof listRate>["perUnit"]; tier: number }>();
+    for (const r of m.rates) {
+      const k = `${r.kind}\u0000${r.unit}`;
+      const cur = byKind.get(k);
+      if (cur === undefined || r.tierMinContextTokens < cur.tier) {
+        byKind.set(k, { kind: r.kind, micros: r.usdMicrosPerMillionTokens, unit: r.unit, tier: r.tierMinContextTokens });
+      }
+    }
+    return [...byKind.values()]
+      .sort((a, b) => a.kind.localeCompare(b.kind))
+      .map((p) => ({ kind: p.kind, rate: listRate(p.micros, p.unit) }));
+  };
+
+  const byKey = new Map<string, { item: ModelListItemView; fetchedAtMs: number }>();
   for (const snap of currentSnapshots) {
     for (const m of snap.models) {
       if (sel.provider !== undefined && m.providerId !== sel.provider) continue;
@@ -149,18 +212,35 @@ export function buildModelList(
         continue;
       }
       const key = `${m.providerId}\u0000${m.modelId}`;
-      if (!byKey.has(key)) {
-        byKey.set(key, {
+      const existing = byKey.get(key);
+      if (existing !== undefined && existing.fetchedAtMs >= snap.fetchedAtMs) continue;
+      const agg = aggByKey.get(key);
+      const singleDenominator = agg !== undefined && agg.denominators.size === 1
+        ? ([...agg.denominators][0] as string) : undefined;
+      const share = shareByModel.get(key);
+      const prices = pricesOf(m);
+      byKey.set(key, {
+        fetchedAtMs: snap.fetchedAtMs,
+        item: {
           provider: m.providerId,
           model: m.modelId,
           era: eraOfModel(m),
           hostAllowed: "unreported",
-        });
-      }
+          ...(prices.length > 0 ? { prices } : {}),
+          ...(singleDenominator !== undefined
+            ? { denominator: { unit: "go_denominator_USD_micros", value: singleDenominator } satisfies QuotaDenominator }
+            : {}),
+          ...(share !== undefined ? { share: percent(share) } : {}),
+          ...(agg !== undefined && agg.hasAmount ? { amount: exactCost(agg.amount) } : {}),
+          facts: countOf(agg?.facts ?? 0),
+        },
+      });
     }
   }
-  const all = [...byKey.values()].sort((a, b) =>
-    a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
+  const all = [...byKey.values()]
+    .map((e) => e.item)
+    .sort((a, b) =>
+      a.provider.localeCompare(b.provider) || a.model.localeCompare(b.model));
   const pageItems = all.slice(sel.pageOffset, sel.pageOffset + PAGE_SIZE);
   const nextOffset = sel.pageOffset + PAGE_SIZE;
   const itemsSection: Section<readonly ModelListItemView[]> = knownSection(pageItems, {

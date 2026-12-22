@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, test } from "node:test";
 import { openSidecar } from "../../src/adapters/sidecar/sidecar.js";
 import { knownSection, validateViewEnvelope } from "../../packages/forms/src/envelope.js";
-import { T0, DAY, NOW, DEVICE, DEVICE2, ARCHIVED_ID, PV1, PV2, SNAPSHOT_ID, tmpRoot, seedMain, startForms, getJson, assertNoSecrets } from "../helpers/formsSeed.js";
+import { T0, DAY, NOW, DEVICE, DEVICE2, ARCHIVED_ID, PV1, PV2, SNAPSHOT_ID, FULL_EXACT, tmpRoot, seedMain, startForms, getJson, assertNoSecrets } from "../helpers/formsSeed.js";
 
 describe("F5 data status", () => {
   test("summary has all ten sections; section request returns only it; catalog detail", async () => {
@@ -168,6 +168,17 @@ describe("F2 model list and card", () => {
       assert.equal(byModel.get("model-a").era, "paid");
       assert.equal(byModel.get("model-b").era, "free");
       assert.equal(byModel.get("model-a").hostAllowed, "unreported");
+      // v2 list columns: price, spend, share, facts, single denominator.
+      // Two full at_time facts on model-a, both under a $20 denominator.
+      assert.equal(byModel.get("model-a").facts, "2");
+      assert.equal(byModel.get("model-a").amount.value, (2n * FULL_EXACT).toString());
+      assert.equal(byModel.get("model-a").share.value, "10000000");
+      assert.equal(byModel.get("model-a").denominator.value, "20000000");
+      assert.deepEqual(byModel.get("model-a").prices.map((p: any) => p.kind), ["input", "output"]);
+      assert.equal(byModel.get("model-a").prices[0].rate.value, "1000000");
+      assert.equal(byModel.get("model-b").facts, "1");
+      assert.equal(byModel.get("model-c").facts, "0");
+      assert.equal("amount" in byModel.get("model-c"), false);
 
       const card = await getJson(started.origin, "/api/v1/models/opencode-go/model-a");
       assert.equal(card.status, 200);

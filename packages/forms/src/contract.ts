@@ -442,6 +442,15 @@ export interface ModelListItemView {
   readonly era: "free" | "paid" | "unknown";
   readonly hostAllowed: "allowed" | "denied" | "unreported";
   readonly hostRestriction?: "not_in_host_catalog";
+  /** Base-tier catalog prices per 1M (forms v2 list columns). */
+  readonly prices?: readonly { readonly kind: TokenKind; readonly rate: ListRate }[];
+  /** Monthly denominator when all computable facts agree on one. */
+  readonly denominator?: QuotaDenominator;
+  /** Known at_time full-fact subtotal over all selected facts. */
+  readonly amount?: ExactCost;
+  /** Computed monthly-allowance share over all selected facts. */
+  readonly share?: Percent;
+  readonly facts: Count;
 }
 export interface ModelListData {
   readonly items: Section<readonly ModelListItemView[]>;
