@@ -1,5 +1,6 @@
 import { createEffect, createMemo, createSignal, Match, onCleanup, Show, Switch } from "solid-js";
 import { render } from "solid-js/web";
+import { AUTO_REFRESH_MS, shouldRefreshOnTick } from "./refresh.js";
 import {
   buildHash, parseHash,
   type ParsedRoute, type RouteName,
@@ -2662,9 +2663,9 @@ function RouteView(props: { readonly route: ParsedRoute }) {
     // Automatic re-read while the page is visible: the local sidecar is
     // the only source, so this is a loopback read, never the internet.
     const bump = () => {
-      if (document.visibilityState === "visible") setRefreshTick((n) => n + 1);
+      if (shouldRefreshOnTick(document.visibilityState)) setRefreshTick((n) => n + 1);
     };
-    const timer = setInterval(bump, 30_000);
+    const timer = setInterval(bump, AUTO_REFRESH_MS);
     window.addEventListener("focus", bump);
     document.addEventListener("visibilitychange", bump);
     onCleanup(() => {
