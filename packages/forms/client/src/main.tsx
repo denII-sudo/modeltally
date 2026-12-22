@@ -15,6 +15,10 @@ import type {
 import {
   isoToWallInput, localOffsetEastMinutes, wallTimeToIso,
 } from "../../src/datetime.js";
+import {
+  formatCountHuman, formatFactor, formatMoneyHuman, formatPercentHuman,
+  formatTokensHuman, formatUsdMicrosHuman, pluralRu,
+} from "./format.js";
 import "./styles.css";
 
 const NAV: readonly { readonly name: RouteName; readonly label: string; readonly href: string }[] = [
@@ -390,7 +394,7 @@ function StatusSectionBody(props: { readonly name: string; readonly data: AnyRec
                     <td><TimeOrUnknown ms={r["observedAtMs"]} /></td>
                     <td>
                       {(r["windows"] ?? []).map((w: AnyRecord) =>
-                        `${String(w["windowKey"])}: ${w["usedPercent"] !== undefined ? `${w["usedPercent"]["value"]} scaled %` : "unknown"}${w["status"] === "unknown" ? " (status unknown)" : ""}`)}
+                        `${String(w["windowKey"])}: ${w["usedPercent"] !== undefined ? formatPercentHuman(w["usedPercent"]["value"]) : "неизвестно"}${w["status"] === "unknown" ? " (статус неизвестен)" : ""}`)}
                     </td>
                     <td>{r["payloadState"]}</td>
                   </tr>
@@ -565,16 +569,8 @@ function StatusView(props: { readonly env: EnvelopeLike; readonly route: ParsedR
   );
 }
 
-function formatFactor(scaled: string): string {
-  let value: bigint;
-  try { value = BigInt(scaled); } catch { return scaled; }
-  const whole = value / 10_000n;
-  const frac = (value % 10_000n).toString().padStart(4, "0").replace(/0+$/, "");
-  return `×${whole.toString()}${frac === "" ? "" : `.${frac}`}`;
-}
-
 function TriStateText(props: { readonly value: boolean | null | undefined }) {
-  return <span>{props.value === true ? "yes" : props.value === false ? "no" : "unknown"}</span>;
+  return <span>{props.value === true ? "да" : props.value === false ? "нет" : "неизвестно"}</span>;
 }
 
 const ERA_RU: Record<string, string> = {
@@ -787,14 +783,15 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
             <table>
               <caption>Rate ladder</caption>
               <thead><tr>
-                <th scope="col">Kind</th><th scope="col">Unit (per million)</th>
-                <th scope="col">Rate (USD micros)</th><th scope="col">From context (tokens)</th>
+                <th scope="col">Вид</th><th scope="col">Единица (за миллион)</th>
+                <th scope="col">Цена</th><th scope="col">С контекста (токенов)</th>
               </tr></thead>
               <tbody>
                 {(terms()?.data?.rates ?? []).map((r) => (
                   <tr>
                     <td>{r.kind}</td><td>{r.rate.perUnit}</td>
-                    <td><code>{r.rate.value}</code></td><td>{r.tierMinContextTokens}</td>
+                    <td><span title={r.rate.value}>{formatUsdMicrosHuman(r.rate.value)}</span></td>
+                    <td>{r.tierMinContextTokens}</td>
                   </tr>
                 ))}
               </tbody>
@@ -804,16 +801,16 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
             <table>
               <caption>Peak / date multipliers</caption>
               <thead><tr>
-                <th scope="col">Rule kind</th><th scope="col">Factor</th><th scope="col">Condition</th>
+                <th scope="col">Тип правила</th><th scope="col">Множитель</th><th scope="col">Условие</th>
               </tr></thead>
               <tbody>
                 {(terms()?.data?.multipliers ?? []).map((m) => (
                   <tr>
                     <td>{m.ruleKind}</td>
-                    <td>{`${formatFactor(m.factorScaled)} (scaled ${m.factorScaled})`}{m.factorScaled === "0" ? " — explicit free" : ""}</td>
+                    <td><span title={m.factorScaled}>{formatFactor(m.factorScaled)}</span>{m.factorScaled === "0" ? " — явно бесплатно" : ""}</td>
                     <td>
                       {m.ruleKind === "date"
-                        ? <>from <TimeOrUnknown ms={m.dateFromMs} /></>
+                        ? <>с <TimeOrUnknown ms={m.dateFromMs} /></>
                         : `${m.utcDays?.join(", ") ?? ""} ${m.utcWindows?.map((w) => `${w.start}-${w.end}`).join(", ") ?? ""}`}
                     </td>
                   </tr>
@@ -903,9 +900,9 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
           <table>
             <caption>Spend groups for this model</caption>
             <thead><tr>
-              <th scope="col">Group</th><th scope="col">Key</th>
-              <th scope="col">Amount (exact scaled USD)</th><th scope="col">Facts</th>
-              <th scope="col">Completeness</th>
+              <th scope="col">Группа</th><th scope="col">Ключ</th>
+              <th scope="col">Сумма</th><th scope="col">Факты</th>
+              <th scope="col">Полнота</th>
             </tr></thead>
             <tbody>
               {(spend()?.data?.groups ?? []).map((g) => (
@@ -927,18 +924,18 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
             <dt>Provider</dt><dd>{data()?.planCoverage.data?.provider}</dd>
             <dt>Episode (plan version)</dt>
             <dd>{data()?.planCoverage.data?.episodeId !== undefined ? <code>{data()?.planCoverage.data?.episodeId}</code> : "unknown"}</dd>
-            <dt>Denominator</dt>
+            <dt>Знаменатель</dt>
             <dd>{data()?.planCoverage.data?.denominator !== undefined
-              ? <><code>{data()?.planCoverage.data?.denominator?.value} go_denominator_USD_micros</code>
+              ? <><span title={data()?.planCoverage.data?.denominator?.value}>{formatUsdMicrosHuman(data()?.planCoverage.data?.denominator?.value ?? "")}</span>
                   {data()?.planCoverage.data?.denominatorSource !== undefined
                     ? <span>{` (${data()?.planCoverage.data?.denominatorSource}`}</span> : null}
                   {data()?.planCoverage.data?.episodeFromMs !== undefined
-                    ? <span>{", episode from "}<TimeText ms={data()?.planCoverage.data?.episodeFromMs as number} /></span> : null}
+                    ? <span>{", выпуск с "}<TimeText ms={data()?.planCoverage.data?.episodeFromMs as number} /></span> : null}
                   {data()?.planCoverage.data?.denominatorSource !== undefined ? ")" : null}
                 </>
               : data()?.planCoverage.data?.denominatorRecordedUnusable === true
-                ? "recorded episode override is unusable (core resolver: missing)"
-                : "unknown (does not prove exclusion)"}</dd>
+                ? "записанное переопределение выпуска непригодно (в ядре отсутствует)"
+                : "неизвестно (это не доказывает исключение)"}</dd>
           </dl>
           <p>
             <a href={buildHash(["plan"], {
@@ -973,16 +970,16 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
           window.location.hash = buildHash(["plan"], params);
         }}
       >
-        <label for="plan-asof">As of (local)
+        <label for="plan-asof">На дату (локально)
           <input id="plan-asof" type="datetime-local" step="0.001" value={asOf()} onInput={(ev) => setAsOf((ev.target as HTMLInputElement).value)} />
         </label>
-        <label for="plan-provider">Provider
+        <label for="plan-provider">Провайдер
           <input id="plan-provider" type="text" value={provider()} onInput={(ev) => setProvider((ev.target as HTMLInputElement).value)} />
         </label>
-        <label for="plan-tier">Tier
+        <label for="plan-tier">Тариф
           <input id="plan-tier" type="text" value={tier()} onInput={(ev) => setTier((ev.target as HTMLInputElement).value)} />
         </label>
-        <button type="submit">Apply</button>
+        <button type="submit">Применить</button>
       </form>
       <section aria-label="Episodes">
         <h2>Plan episodes</h2>
@@ -997,9 +994,9 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
               <li>
                 {`${e.provider} / ${e.tier} (${e.kind}) from `}
                 <TimeText ms={e.fromMs} />
-                {e.toMs !== undefined ? <>{" to "}<TimeText ms={e.toMs} /></> : " (open-ended)"}
-                {e.price !== undefined ? ` — ${e.price.value} subscription_USD_micros_per_month` : ""}
-                {" — plan version "}<code>{e.planVersionId}</code>
+                {e.toMs !== undefined ? <>{" по "}<TimeText ms={e.toMs} /></> : " (без конца)"}
+                {e.price !== undefined ? ` — ${formatUsdMicrosHuman(e.price.value)} в месяц` : ""}
+                {" — версия плана "}<code>{e.planVersionId}</code>
                 <Show when={e.fromMs <= (props.env.generatedAtMs ?? e.fromMs) &&
                     safeIsoMs(e.fromMs) !== null &&
                     (e.toMs === undefined || safeIsoMs(e.toMs) !== null)}>
@@ -1033,10 +1030,10 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
           <table>
             <caption>Subscription windows</caption>
             <thead><tr>
-              <th scope="col">Basis</th><th scope="col">Window</th>
-              <th scope="col">Share of monthly allowance used</th>
-              <th scope="col">Percent of window cap used</th>
-              <th scope="col">Reset</th><th scope="col">Exhaustion estimate</th>
+              <th scope="col">Основа</th><th scope="col">Окно</th>
+              <th scope="col">Доля месяца израсходована</th>
+              <th scope="col">Процент потолка окна</th>
+              <th scope="col">Сброс</th><th scope="col">Оценка исчерпания</th>
             </tr></thead>
             <tbody>
               {(data()?.windows.data ?? []).map((w) => (
@@ -1058,8 +1055,8 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
                   </Show>
                   <td>
                     {w.basis === "all_history_no_plan"
-                      ? <>{"all history "}<TimeText ms={w.fromMs} />{" to "}<TimeText ms={w.toMs} /></>
-                      : `${w.spec.key} (${w.spec.kind}, cap ${w.spec.capPercent.value} scaled %)`}
+                      ? <>{"вся история "}<TimeText ms={w.fromMs} />{" по "}<TimeText ms={w.toMs} /></>
+                      : <>{`${WINDOW_LABEL_RU[w.spec.key] ?? w.spec.key} (${w.spec.kind}, потолок ${formatPercentHuman(w.spec.capPercent.value)} месяца)`}</>}
                   </td>
                   <td>
                     {w.basis === "all_history_no_plan"
@@ -1068,20 +1065,20 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
                   </td>
                   <td>
                     {w.basis === "all_history_no_plan"
-                      ? "no pace"
+                      ? "нет темпа"
                       : <PercentText value={w.pace.data?.capUsedPercent} />}
                   </td>
                   <td>
                     {w.basis === "all_history_no_plan"
-                      ? "no reset"
+                      ? "нет сброса"
                       : <TimeOrUnknown ms={w.pace.data?.resetsAtMs} />}
                   </td>
                   <td>
                     {w.basis === "all_history_no_plan"
-                      ? "none"
+                      ? "нет"
                       : w.pace.data?.exhaustionEstimateMs !== undefined
-                        ? <><TimeText ms={w.pace.data.exhaustionEstimateMs} /> (estimated)</>
-                        : "unknown"}
+                        ? <><TimeText ms={w.pace.data.exhaustionEstimateMs} /> (оценка)</>
+                        : "неизвестно"}
                   </td>
                 </tr>
               ))}
@@ -1099,15 +1096,17 @@ function PlanView(props: { readonly route: ParsedRoute; readonly env: ViewEnvelo
           <table>
             <caption>Denominators by model</caption>
             <thead><tr>
-              <th scope="col">Provider</th><th scope="col">Tier</th><th scope="col">Model</th>
-              <th scope="col">Denominator</th><th scope="col">Source</th>
+              <th scope="col">Провайдер</th><th scope="col">Тариф</th><th scope="col">Модель</th>
+              <th scope="col">Знаменатель</th><th scope="col">Источник</th>
             </tr></thead>
             <tbody>
               {(data()?.denominators.data ?? []).map((r) => (
                 <tr>
-                  <td>{r.provider}</td><td>{r.tier}{r.assumedTier === true ? " (assumed tier)" : ""}</td>
+                  <td>{r.provider}</td><td>{r.tier}{r.assumedTier === true ? " (тариф предположен)" : ""}</td>
                   <td><code>{r.model}</code></td>
-                  <td>{r.denominator !== undefined ? <code>{r.denominator.value} go_denominator_USD_micros</code> : "unknown"}</td>
+                  <td>{r.denominator !== undefined
+                    ? <span title={r.denominator.value}>{formatUsdMicrosHuman(r.denominator.value)}</span>
+                    : "неизвестно"}</td>
                   <td>{r.source}</td>
                 </tr>
               ))}
@@ -1328,16 +1327,16 @@ function RuleDetailView(props: { readonly route: ParsedRoute; readonly env: View
             </dl>
             <Show when={(data()?.value.data?.rateOverrides ?? []).length > 0}>
               <table>
-                <caption>Rate overrides</caption>
+                <caption>Переопределения цен</caption>
                 <thead><tr>
-                  <th scope="col">Kind</th><th scope="col">Unit</th>
-                  <th scope="col">USD micros per million</th><th scope="col">From context (tokens)</th>
+                  <th scope="col">Вид</th><th scope="col">Единица</th>
+                  <th scope="col">Цена</th><th scope="col">С контекста (токенов)</th>
                 </tr></thead>
                 <tbody>
                   {(data()?.value.data?.rateOverrides ?? []).map((o) => (
                     <tr>
                       <td>{o.kind}</td><td>{o.unit}</td>
-                      <td><code>{o.usdMicrosPerMillionTokens}</code></td>
+                      <td><span title={o.usdMicrosPerMillionTokens}>{formatUsdMicrosHuman(o.usdMicrosPerMillionTokens)}</span></td>
                       <td>{o.tierMinContextTokens}</td>
                     </tr>
                   ))}
@@ -1403,111 +1402,6 @@ type FetchState =
   | { readonly kind: "loading" }
   | { readonly kind: "envelope"; readonly env: ViewEnvelope<unknown> }
   | { readonly kind: "network_error" };
-
-function formatScaledPercent(scaled: string): string {
-  let value: bigint;
-  try { value = BigInt(scaled); } catch { return scaled; }
-  const sign = value < 0n ? "-" : "";
-  const abs = value < 0n ? -value : value;
-  const whole = abs / 1_000_000n;
-  const frac = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
-  return `${sign}${whole.toString()}${frac === "" ? "" : `.${frac}`}%`;
-}
-
-/** Half-even quotient for non-negative bigints (human rounding). */
-function roundHalfEvenDiv(value: bigint, divisor: bigint): bigint {
-  const q = value / divisor;
-  const r = value % divisor;
-  const twice = r * 2n;
-  if (twice > divisor) return q + 1n;
-  if (twice === divisor && q % 2n === 1n) return q + 1n;
-  return q;
-}
-
-function groupInt(value: bigint): string {
-  const negative = value < 0n;
-  const digits = (negative ? -value : value).toString();
-  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
-  return `${negative ? "−" : ""}${grouped}`;
-}
-
-/** ru-RU percent, one decimal, half-even: `81,1%`, `12%`, `<0,1%`. */
-function formatPercentHuman(scaled: string): string {
-  let value: bigint;
-  try { value = BigInt(scaled); } catch { return scaled; }
-  const negative = value < 0n;
-  const abs = negative ? -value : value;
-  const tenths = roundHalfEvenDiv(abs, 100_000n);
-  if (tenths === 0n) return abs === 0n ? "0%" : "<0,1%";
-  const whole = tenths / 10n;
-  const frac = tenths % 10n;
-  return `${negative ? "−" : ""}${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}%`;
-}
-
-/** Money from exact scaled USD: `$25,86`, below a cent `$0,004`. */
-function formatMoneyHuman(scaledExact: string): string {
-  let value: bigint;
-  try { value = BigInt(scaledExact); } catch { return scaledExact; }
-  const negative = value < 0n;
-  const abs = negative ? -value : value;
-  const cents = roundHalfEvenDiv(abs, 100_000_000n);
-  const sign = negative && abs !== 0n ? "−" : "";
-  if (cents >= 1n) {
-    const dollars = cents / 100n;
-    const rest = (cents % 100n).toString().padStart(2, "0");
-    return rest === "00" ? `${sign}$${groupInt(dollars)}` : `${sign}$${groupInt(dollars)},${rest}`;
-  }
-  const thousandths = roundHalfEvenDiv(abs, 10_000_000n);
-  if (thousandths > 0n) return `${sign}$0,${thousandths.toString().padStart(3, "0")}`;
-  return abs === 0n ? "$0" : "<$0,001";
-}
-
-/** Money from USD micros (catalog prices, denominators). */
-function formatUsdMicrosHuman(micros: string): string {
-  let value: bigint;
-  try { value = BigInt(micros); } catch { return micros; }
-  const cents = roundHalfEvenDiv(value, 10_000n);
-  if (cents >= 1n) {
-    const dollars = cents / 100n;
-    const rest = (cents % 100n).toString().padStart(2, "0");
-    return rest === "00" ? `$${groupInt(dollars)}` : `$${groupInt(dollars)},${rest}`;
-  }
-  const thousandths = roundHalfEvenDiv(value, 1_000n);
-  if (thousandths > 0n) return `$0,${thousandths.toString().padStart(3, "0")}`;
-  return value === 0n ? "$0" : "<$0,001";
-}
-
-/** Token counts compactly: `40,3M`, `1,2K`; full value stays in title. */
-function formatTokensHuman(count: string): string {
-  let value: bigint;
-  try { value = BigInt(count); } catch { return count; }
-  if (value >= 1_000_000n) {
-    const tenths = roundHalfEvenDiv(value, 100_000n);
-    const whole = tenths / 10n;
-    const frac = tenths % 10n;
-    return `${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}M`;
-  }
-  if (value >= 1_000n) {
-    const tenths = roundHalfEvenDiv(value, 100n);
-    const whole = tenths / 10n;
-    const frac = tenths % 10n;
-    return `${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}K`;
-  }
-  return groupInt(value);
-}
-
-function formatCountHuman(count: string | undefined): string {
-  if (count === undefined) return "неизвестно";
-  try { return groupInt(BigInt(count)); } catch { return count; }
-}
-
-function pluralRu(n: number, forms: readonly [string, string, string]): string {
-  const mod10 = n % 10;
-  const mod100 = n % 100;
-  if (mod10 === 1 && mod100 !== 11) return forms[0];
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
-  return forms[2];
-}
 
 /** Short local time: `14:32` today, `05.01 14:32` otherwise. */
 function formatTimeShort(ms: number): string {
@@ -1575,17 +1469,26 @@ function roundedUsdMicros(scaled: string): string {
 }
 
 function ExactAmount(props: { readonly amount?: ExactCost }) {
-  return props.amount !== undefined
-    ? <>
-        <code>{props.amount.value}</code>
-        {` exact scaled USD (≈ ${roundedUsdMicros(props.amount.value)} USD micros, half-even rounded)`}
-        <CopyButton label="Copy exact amount" text={props.amount.value} />
-      </>
-    : <span>unknown</span>;
+  if (props.amount === undefined) return <span>неизвестно</span>;
+  return (
+    <>
+      <span title={props.amount.value}>{formatMoneyHuman(props.amount.value)}</span>
+      <details class="raw-value">
+        <summary>Точное значение</summary>
+        <p>
+          <code>{props.amount.value}</code>
+          {` exact scaled USD (≈ ${roundedUsdMicros(props.amount.value)} USD micros, half-even)`}
+        </p>
+        <CopyButton label="Копировать точную сумму" text={props.amount.value} />
+      </details>
+    </>
+  );
 }
 
 function PercentText(props: { readonly value?: Percent }) {
-  return <span>{props.value !== undefined ? formatScaledPercent(props.value.value) : "unknown"}</span>;
+  return props.value !== undefined
+    ? <span title={props.value.value}>{formatPercentHuman(props.value.value)}</span>
+    : <span>неизвестно</span>;
 }
 
 function Breadcrumbs(props: {
@@ -2196,20 +2099,20 @@ function SpendDetailView(props: { readonly route: ParsedRoute; readonly section:
               <dd><ProvenanceSummary provenance={props.section.provenance} /></dd>
             </dl>
             <Show when={fact()?.knownSubtotal !== undefined}>
-              <p>Known subtotal: <ExactAmount amount={fact()?.knownSubtotal} /> exact scaled USD (partial fact; not a total)</p>
+              <p>Известная часть: <ExactAmount amount={fact()?.knownSubtotal} /> (частичный факт; это не итог)</p>
             </Show>
             <Show when={(fact()?.unknownDimensions ?? []).length > 0}>
-              <p>Unknown dimensions: {(fact()?.unknownDimensions ?? []).join(", ")}</p>
+              <p>Неизвестные измерения: {(fact()?.unknownDimensions ?? []).join(", ")}</p>
             </Show>
             <table>
-              <caption>Priced lines</caption>
+              <caption>Оценённые строки</caption>
               <thead>
                 <tr>
-                  <th scope="col">Kind</th>
-                  <th scope="col">Unit</th>
-                  <th scope="col">Count</th>
-                  <th scope="col">Rate (USD micros per million)</th>
-                  <th scope="col">Amount (exact scaled USD)</th>
+                  <th scope="col">Вид</th>
+                  <th scope="col">Единица</th>
+                  <th scope="col">Количество</th>
+                  <th scope="col">Цена</th>
+                  <th scope="col">Сумма</th>
                 </tr>
               </thead>
               <tbody>
@@ -2217,8 +2120,10 @@ function SpendDetailView(props: { readonly route: ParsedRoute; readonly section:
                   <tr>
                     <td>{l.kind}</td>
                     <td>{l.quantityUnit}</td>
-                    <td>{l.count}</td>
-                    <td>{l.rate !== undefined ? <code>{`${l.rate.value} per ${l.rate.perUnit}`}</code> : "unknown"}</td>
+                    <td>{formatCountHuman(l.count)}</td>
+                    <td>{l.rate !== undefined
+                      ? <span title={l.rate.value}>{formatUsdMicrosHuman(l.rate.value)}{` за ${l.rate.perUnit === "tokens" ? "1M токенов" : l.rate.perUnit}`}</span>
+                      : "неизвестно"}</td>
                     <td><ExactAmount amount={l.amount} /></td>
                   </tr>
                 ))}
@@ -2410,13 +2315,13 @@ function SpendView(props: {
             </Show>
             <Show when={(list()?.data?.models ?? []).length > 0}>
               <table>
-                <caption>Spend by model</caption>
+                <caption>Расходы по моделям</caption>
                 <thead>
                   <tr>
-                    <th scope="col">Provider</th>
-                    <th scope="col">Model</th>
-                    <th scope="col">Amount (exact scaled USD)</th>
-                    <th scope="col">Quota share</th>
+                    <th scope="col">Провайдер</th>
+                    <th scope="col">Модель</th>
+                    <th scope="col">Сумма (полные факты на момент цены)</th>
+                    <th scope="col">Доля квоты (все отобранные факты)</th>
                   </tr>
                 </thead>
                 <tbody>
