@@ -701,60 +701,82 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
         { label: `${provider()} / ${model()}` },
       ]} />
       <EnvelopeMessages env={props.env} />
-      <section aria-label="Host eligibility">
-        <h2>Host eligibility</h2>
-        <p>
-          <span class="badge">{data()?.hostAllowed.data?.status ?? "unreported"}</span>
-          {" — No source: host eligibility is unreported in standalone v1 (no host catalog input)."}
-        </p>
+      <details class="filters">
+        <summary>Фильтры карточки</summary>
+        <form
+          class="filters"
+          onSubmit={(ev: SubmitEvent) => {
+            ev.preventDefault();
+            const params: Record<string, string> = {};
+            if (asOf() !== "") params["asOf"] = preservedIsoValue(asOfIso0, asOfWall0, asOf());
+            if (variant().trim() !== "") params["variant"] = variant().trim();
+            if (taskClass().trim() !== "") params["taskClass"] = taskClass().trim();
+            if (device().trim() !== "") params["device"] = device().trim();
+            window.location.hash = buildHash(["models", provider(), model()], params);
+          }}
+        >
+          <label for="card-asof">На дату (каталог и приватность, локально)
+            <input id="card-asof" type="datetime-local" step="0.001" value={asOf()} onInput={(ev) => setAsOf((ev.target as HTMLInputElement).value)} />
+          </label>
+          <label for="card-variant">Вариант
+            <input id="card-variant" type="text" value={variant()} onInput={(ev) => setVariant((ev.target as HTMLInputElement).value)} />
+          </label>
+          <label for="card-task">Класс задачи
+            <input id="card-task" type="text" value={taskClass()} onInput={(ev) => setTaskClass((ev.target as HTMLInputElement).value)} />
+          </label>
+          <label for="card-device">Устройство
+            <input id="card-device" type="text" value={device()} onInput={(ev) => setDevice((ev.target as HTMLInputElement).value)} />
+          </label>
+          <button type="submit">Применить</button>
+        </form>
+      </details>
+      <section aria-label="Spend">
+        <h2>Расход</h2>
+        <EnvelopeMessages env={spend() ?? props.env} />
+        <Show when={(spend()?.data?.groups ?? []).length > 0} fallback={
+          spend()?.completeness === "known" ? <p>Для этой модели нет оценённого использования.</p>
+            : <p>Нет пригодных строк расхода по этой модели — см. сообщения выше.</p>
+        }>
+          <table>
+            <caption>Группы расхода этой модели</caption>
+            <thead><tr>
+              <th scope="col">Группа</th><th scope="col">Ключ</th>
+              <th scope="col">Сумма</th><th scope="col">Факты</th>
+              <th scope="col">Полнота</th>
+            </tr></thead>
+            <tbody>
+              {(spend()?.data?.groups ?? []).map((g) => (
+                <tr>
+                  <td>{g.groupBy}</td><td>{g.key}</td>
+                  <td><ExactAmount amount={g.amount} /></td>
+                  <td>{g.facts}</td><td>{g.completeness}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </Show>
       </section>
-      <form
-        class="filters"
-        onSubmit={(ev: SubmitEvent) => {
-          ev.preventDefault();
-          const params: Record<string, string> = {};
-          if (asOf() !== "") params["asOf"] = preservedIsoValue(asOfIso0, asOfWall0, asOf());
-          if (variant().trim() !== "") params["variant"] = variant().trim();
-          if (taskClass().trim() !== "") params["taskClass"] = taskClass().trim();
-          if (device().trim() !== "") params["device"] = device().trim();
-          window.location.hash = buildHash(["models", provider(), model()], params);
-        }}
-      >
-        <label for="card-asof">As of (catalog/privacy cutoff, local)
-          <input id="card-asof" type="datetime-local" step="0.001" value={asOf()} onInput={(ev) => setAsOf((ev.target as HTMLInputElement).value)} />
-        </label>
-        <label for="card-variant">Variant
-          <input id="card-variant" type="text" value={variant()} onInput={(ev) => setVariant((ev.target as HTMLInputElement).value)} />
-        </label>
-        <label for="card-task">Task class
-          <input id="card-task" type="text" value={taskClass()} onInput={(ev) => setTaskClass((ev.target as HTMLInputElement).value)} />
-        </label>
-        <label for="card-device">Device
-          <input id="card-device" type="text" value={device()} onInput={(ev) => setDevice((ev.target as HTMLInputElement).value)} />
-        </label>
-        <button type="submit">Apply</button>
-      </form>
       <section aria-label="Identity">
-        <h2>Identity</h2>
+        <h2>Что это за модель</h2>
         <dl>
-          <dt>Provider</dt><dd>{data()?.identity.data?.provider ?? provider()}</dd>
-          <dt>Model</dt><dd><code>{data()?.identity.data?.model ?? model()}</code></dd>
+          <dt>Провайдер</dt><dd>{data()?.identity.data?.provider ?? provider()}</dd>
+          <dt>Модель</dt><dd><code>{data()?.identity.data?.model ?? model()}</code></dd>
         </dl>
         <p>
           <a href={buildHash(["rules"], { provider: provider(), model: model() })}>
-            Rules scoped to this model
+            Правила по этой модели
           </a>
         </p>
         <Show when={(data()?.identity.data?.aliases ?? []).length > 0}>
           <table>
-            <caption>Aliases</caption>
-            <thead><tr><th scope="col">Alias</th><th scope="col">Canonical model</th><th scope="col">Ambiguous</th></tr></thead>
+            <caption>Псевдонимы</caption>
+            <thead><tr><th scope="col">Псевдоним</th><th scope="col">Основная модель</th><th scope="col">Неоднозначен</th></tr></thead>
             <tbody>
               {(data()?.identity.data?.aliases ?? []).map((a) => (
                 <tr>
                   <td><code>{a.alias}</code></td>
-                  <td>{a.canonicalModelId !== undefined ? <code>{a.canonicalModelId}</code> : "unknown"}</td>
-                  <td>{a.ambiguous ? "ambiguous" : "no"}</td>
+                  <td>{a.canonicalModelId !== undefined ? <code>{a.canonicalModelId}</code> : "неизвестно"}</td>
+                  <td>{a.ambiguous ? "да" : "нет"}</td>
                 </tr>
               ))}
             </tbody>
@@ -762,21 +784,21 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
         </Show>
       </section>
       <section aria-label="Catalog terms">
-        <h2>Catalog terms (dated)</h2>
+        <h2>Цены каталога (на дату)</h2>
         <EnvelopeMessages env={terms() ?? props.env} />
-        <Show when={terms()?.data !== undefined} fallback={<p>Price unknown at the selected date.</p>}>
+        <Show when={terms()?.data !== undefined} fallback={<p>Цена на выбранную дату неизвестна.</p>}>
           <p>
-            {"Era: "}<strong>{terms()?.data?.era}</strong>
-            {" at "}
+            {"Тип: "}<strong>{terms()?.data?.era}</strong>
+            {" на "}
             <TimeText ms={terms()?.data?.asOfMs ?? 0} />
-            {" — provenance: "}
+            {" · "}
             <ProvenanceSummary provenance={terms()?.provenance} />
             <Show when={(terms()?.provenance.snapshots ?? []).length > 0}>
               {" "}
               <a href={buildHash(["status"], {
                 section: "catalog",
                 id: terms()?.provenance.snapshots?.[0]?.id ?? "",
-              })}>Snapshot detail</a>
+              })}>Снимок каталога</a>
             </Show>
           </p>
           <Show when={(terms()?.data?.rates ?? []).length > 0}>
@@ -821,28 +843,31 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
         </Show>
       </section>
       <section aria-label="Privacy">
-        <h2>Privacy</h2>
+        <h2>Приватность и доступность</h2>
+        <p class="ov-card-note">
+          Доступность модели у хоста в standalone-режиме не сообщается: ModelTally её не угадывает.
+        </p>
         <EnvelopeMessages env={privacy() ?? props.env} />
         <Show when={privacy()?.data !== undefined}>
           <dl>
-            <dt>Group</dt>
-            <dd>{`${privacy()?.data?.group}`}{privacy()?.data?.group === "UNK" ? " (unknown)" : ""}</dd>
+            <dt>Группа</dt>
+            <dd>{`${privacy()?.data?.group}`}{privacy()?.data?.group === "UNK" ? " (неизвестно)" : ""}</dd>
             <Show when={privacy()?.data?.classificationReason !== undefined}>
-              <dt>Classification reason</dt>
+              <dt>Причина классификации</dt>
               <dd>{privacy()?.data?.classificationReason}</dd>
             </Show>
-            <dt>Missing attributes</dt>
-            <dd>{(privacy()?.data?.missingAttributes ?? []).join(", ") || "none"}</dd>
-            <dt>Limited regions</dt>
-            <dd>{privacy()?.data?.limitedRegions === undefined ? "unknown" : privacy()?.data?.limitedRegions ? "yes" : "no"}</dd>
-            <dt>Applied level (today's policy)</dt><dd>{privacy()?.data?.appliedLevel}</dd>
-            <dt>Policy source</dt><dd>{privacy()?.data?.policySource}</dd>
-            <dt>Provenance</dt><dd><ProvenanceSummary provenance={privacy()?.provenance} /></dd>
+            <dt>Недостающие признаки</dt>
+            <dd>{(privacy()?.data?.missingAttributes ?? []).join(", ") || "нет"}</dd>
+            <dt>Ограниченные регионы</dt>
+            <dd>{privacy()?.data?.limitedRegions === undefined ? "неизвестно" : privacy()?.data?.limitedRegions ? "да" : "нет"}</dd>
+            <dt>Применённый уровень (сегодняшняя политика)</dt><dd>{privacy()?.data?.appliedLevel}</dd>
+            <dt>Источник политики</dt><dd>{privacy()?.data?.policySource}</dd>
+            <dt>Происхождение</dt><dd><ProvenanceSummary provenance={privacy()?.provenance} /></dd>
           </dl>
         </Show>
       </section>
       <section aria-label="Recommendation">
-        <h2>Recommendation evidence (current, read time)</h2>
+        <h2>Свидетельства рекомендации (на момент чтения)</h2>
         <EnvelopeMessages env={data()?.recommendation ?? props.env} />
         <Show when={data()?.recommendation.data !== undefined} fallback={
           data()?.recommendation.unknown?.some((dimension) => dimension.reason === "not_recorded")
@@ -889,32 +914,6 @@ function ModelCardView(props: { readonly route: ParsedRoute; readonly env: ViewE
             </table>
           </Show>
         </details>
-      </section>
-      <section aria-label="Spend">
-        <h2>Spend (current)</h2>
-        <EnvelopeMessages env={spend() ?? props.env} />
-        <Show when={(spend()?.data?.groups ?? []).length > 0} fallback={
-          spend()?.completeness === "known" ? <p>No priced usage for this model.</p>
-            : <p>No usable spend rows for this model — see messages above.</p>
-        }>
-          <table>
-            <caption>Spend groups for this model</caption>
-            <thead><tr>
-              <th scope="col">Группа</th><th scope="col">Ключ</th>
-              <th scope="col">Сумма</th><th scope="col">Факты</th>
-              <th scope="col">Полнота</th>
-            </tr></thead>
-            <tbody>
-              {(spend()?.data?.groups ?? []).map((g) => (
-                <tr>
-                  <td>{g.groupBy}</td><td>{g.key}</td>
-                  <td><ExactAmount amount={g.amount} /></td>
-                  <td>{g.facts}</td><td>{g.completeness}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </Show>
       </section>
       <section aria-label="Plan coverage">
         <h2>Plan coverage</h2>
@@ -2213,31 +2212,48 @@ function SpendFilters(props: { readonly route: ParsedRoute }) {
         window.location.hash = buildHash(["spend"], params);
       }}
     >
-      <label for="spend-from">From (message time, local)
+      <div class="presets" role="group" aria-label="Быстрый период">
+        <button type="button" onClick={() => {
+          const now = Date.now();
+          setFrom(isoToWallInput(new Date(now - 5 * 3_600_000).toISOString()));
+          setTo(isoToWallInput(new Date(now).toISOString()));
+        }}>5 часов</button>
+        <button type="button" onClick={() => {
+          const now = Date.now();
+          setFrom(isoToWallInput(new Date(now - 7 * 86_400_000).toISOString()));
+          setTo(isoToWallInput(new Date(now).toISOString()));
+        }}>Неделя</button>
+        <button type="button" onClick={() => {
+          const now = Date.now();
+          setFrom(isoToWallInput(new Date(now - 30 * 86_400_000).toISOString()));
+          setTo(isoToWallInput(new Date(now).toISOString()));
+        }}>Месяц</button>
+      </div>
+      <label for="spend-from">С (время сообщения, локально)
         <input id="spend-from" type="datetime-local" step="0.001" value={from()} onInput={(ev) => setFrom((ev.target as HTMLInputElement).value)} />
       </label>
-      <label for="spend-to">To (message time, local)
+      <label for="spend-to">По (время сообщения, локально)
         <input id="spend-to" type="datetime-local" step="0.001" value={to()} onInput={(ev) => setTo((ev.target as HTMLInputElement).value)} />
       </label>
-      <label for="spend-provider">Provider
+      <label for="spend-provider">Провайдер
         <input id="spend-provider" type="text" value={provider()} onInput={(ev) => setProvider((ev.target as HTMLInputElement).value)} />
       </label>
-      <label for="spend-model">Model
+      <label for="spend-model">Модель
         <input id="spend-model" type="text" value={model()} onInput={(ev) => setModel((ev.target as HTMLInputElement).value)} />
       </label>
-      <label for="spend-device">Device
+      <label for="spend-device">Устройство
         <input id="spend-device" type="text" value={device()} onInput={(ev) => setDevice((ev.target as HTMLInputElement).value)} />
       </label>
-      <label for="spend-basis">Pricing basis
+      <label for="spend-basis">Основа цены
         <select id="spend-basis" value={basis()} onChange={(ev) => setBasis((ev.target as HTMLSelectElement).value)}>
-          <option value="">Any</option>
+          <option value="">Любая</option>
           <option value="at_time">at_time</option>
           <option value="retroactive_estimate">retroactive_estimate</option>
           <option value="fallback_assumption">fallback_assumption</option>
           <option value="no_usage">no_usage</option>
         </select>
       </label>
-      <button type="submit">Apply filters</button>
+      <button type="submit">Применить фильтры</button>
     </form>
   );
 }
@@ -2305,8 +2321,11 @@ function SpendView(props: {
                       <td>{g.facts}</td>
                       <td>{g.completeness}</td>
                       <td>
-                        <ProvenanceSummary provenance={g.provenance} />
-                        <FactLinks factIds={g.provenance.factIds} />
+                        <details>
+                          <summary>Показать происхождение</summary>
+                          <ProvenanceSummary provenance={g.provenance} />
+                          <FactLinks factIds={g.provenance.factIds} />
+                        </details>
                       </td>
                     </tr>
                   ))}
