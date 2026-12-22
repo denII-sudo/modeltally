@@ -38,6 +38,7 @@ import type { StatusReadInputs } from "./read-facade.js";
 import type { StatusSectionName } from "./contract.js";
 import { buildModelCard, buildModelList, modelCardExists } from "./f2.js";
 import { buildPlan } from "./f4.js";
+import { buildOverview } from "./overview.js";
 import { buildRuleDetail, buildRulesList } from "./f3.js";
 
 export interface FormsServerOptions {
@@ -516,6 +517,37 @@ function handleQuota(
   return { status: 200, env: buildQuota(nowMs, ctx.options.readPort.reportInputs()) };
 }
 
+function handleOverview(
+  ctx: HandlerContext,
+  rawSearch: string,
+): { status: number; env: ViewEnvelope<unknown> } {
+  const nowMs = ctx.nowMs();
+  const opts = {
+    asOfMs: nowMs, generatedAtMs: nowMs,
+    provenance: { sourceKinds: ["sidecar"] } as const,
+  };
+  const parsed = parseRawQuery(rawSearch);
+  if (!parsed.ok) {
+    return { status: 400, env: wholeFailure(
+      [makeUnknown("view", "request_failed")],
+      makeError("invalid_selector", { field: parsed.field }),
+      opts,
+    ) };
+  }
+  const selectors = parseQuotaSelectors(parsed.params);
+  if (selectors.kind === "invalid") {
+    return { status: 400, env: wholeFailure(
+      [makeUnknown("view", "request_failed")],
+      makeError("invalid_selector", { field: selectors.field }),
+      opts,
+    ) };
+  }
+  if (ctx.options.readPort.sidecarError !== undefined) {
+    return { status: 200, env: diagnosticEnvelope(ctx, nowMs) };
+  }
+  return { status: 200, env: buildOverview(nowMs, ctx.options.readPort.overviewInputs()) };
+}
+
 function handleSpend(
   ctx: HandlerContext,
   rawSearch: string,
@@ -821,6 +853,10 @@ export function createFormsServer(options: FormsServerOptions): Server {
           }
           if (resource === "quota" && segments.length === 3) {
             sendHandled(handleQuota(ctx, url.search));
+            return;
+          }
+          if (resource === "overview" && segments.length === 3) {
+            sendHandled(handleOverview(ctx, url.search));
             return;
           }
           if (resource === "spend" && segments.length === 3) {

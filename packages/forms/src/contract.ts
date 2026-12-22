@@ -781,6 +781,125 @@ export type SpendResponseData =
   | { readonly list: Section<SpendListData> }
   | { readonly detail: Section<SpendDetailData> };
 
+// --- Human-first overview (forms v2 primary screen). One screen
+// answering, in order: remaining quota per window (upper bounds from
+// persisted observations only), what is burning it (per-model computed
+// share cards with token-component buckets), and a cautious hint.
+// Additions only: every pre-existing DTO above is unchanged. ---
+export type OverviewBucket = "input" | "cache_read" | "cache_write" | "output" | "other";
+export const OVERVIEW_BUCKETS: readonly OverviewBucket[] = [
+  "input", "cache_read", "cache_write", "output", "other",
+];
+export interface OverviewWindowView {
+  readonly accountScope: string;
+  readonly windowKey: string;
+  readonly observationId: OpaqueId;
+  readonly observedAtMs: number;
+  readonly status: "ok" | "unknown";
+  readonly usedPercent?: Percent;
+  /** Upper bound on what remains: 100% minus the reported used
+   *  percent of the same observation (never an exact remainder,
+   *  never live quota). Absent exactly when usedPercent is. */
+  readonly remainingUpperBoundPercent?: Percent;
+  readonly resetsAtMs?: number;
+  readonly resetPassed?: boolean;
+}
+export type OverviewHintKind =
+  | "no_data" | "stale" | "partial" | "reset_soon" | "tight" | "ok";
+export interface OverviewHintView {
+  readonly kind: OverviewHintKind;
+  readonly windowKey?: string;
+  readonly accountScope?: string;
+  /** Tightest-window remaining upper bound, when one is usable. */
+  readonly remainingUpperBoundPercent?: Percent;
+  readonly tightLevel?: "warn" | "block";
+  readonly resetsAtMs?: number;
+  readonly observedAtMs?: number;
+}
+export interface OverviewComponentView {
+  readonly bucket: OverviewBucket;
+  /** Token count summed over lines priced in whole tokens only;
+   *  omitted when any line in the bucket uses another unit. */
+  readonly tokens?: Count;
+  /** Exact-cost amount of the bucket's known lines (at_time full
+   *  facts only); omitted when no line of the bucket is known. */
+  readonly amount?: ExactCost;
+}
+export type OverviewBarSegmentView =
+  | {
+      readonly kind: "model";
+      readonly provider: string;
+      readonly model: string;
+      /** Percent of the window cap consumed by this model. */
+      readonly shareOfCapPercent: Percent;
+      /** Monthly-allowance share behind it (percent of month). */
+      readonly shareOfMonthPercent?: Percent;
+      readonly amount?: ExactCost;
+      readonly facts: Count;
+    }
+  | {
+      /** Contributors that are known to exist but not quantified
+       *  (unpriced/partial/missing-share facts in the window), or
+       *  the unobserved rest when there is no provider percent. */
+      readonly kind: "unknown";
+      readonly shareOfCapPercent: Percent;
+    }
+  | {
+      readonly kind: "remainder";
+      readonly shareOfCapPercent: Percent;
+    };
+export interface OverviewWindowBarView {
+  readonly windowKey: string;
+  readonly accountScope?: string;
+  /** Window cap as a percent of the monthly allowance. */
+  readonly capPercent: Percent;
+  /** Provider-reported used percent of this window, when observed. */
+  readonly observedUsedPercent?: Percent;
+  /** Computed used percent of the cap (sum of model segments). */
+  readonly computedUsedPercentOfCap?: Percent;
+  readonly intervalStartMs: number;
+  readonly intervalEndMs: number;
+  readonly resetsAtMs?: number;
+  readonly segments: readonly OverviewBarSegmentView[];
+  /** True when in-window contributors are not fully quantified. */
+  readonly incomplete: boolean;
+}
+export interface OverviewModelView {
+  readonly provider: string;
+  readonly model: string;
+  /** Catalog era at read time (all-zero rates = free). */
+  readonly era?: "free" | "paid" | "unknown";
+  /** Catalog list prices per 1M for the kinds the model carries,
+   *  from the latest snapshot containing it. */
+  readonly prices?: readonly { readonly kind: TokenKind; readonly rate: ListRate }[];
+  /** Monthly denominator ("100% quota here = $X") when every
+   *  computable fact of the model resolves to the same value. */
+  readonly denominator?: QuotaDenominator;
+  /** Host-allowed restrictions are primary: always present, first
+   *  on the card. Standalone v2 has no host catalog input, so this
+   *  is "unreported" until a same-server host adapter supplies one. */
+  readonly hostAllowed: "allowed" | "denied" | "unreported";
+  readonly hostRestriction?: "not_in_host_catalog";
+  /** Computed share of the monthly allowance over all selected
+   *  facts (core computation; partial/fallback facts excluded by
+   *  the core). Absent when no denominator resolves. */
+  readonly share?: Percent;
+  /** Known at_time full-fact subtotal for this model. */
+  readonly amount?: ExactCost;
+  readonly facts: Count;
+  readonly components: readonly OverviewComponentView[];
+}
+export interface OverviewData {
+  /** Plan header for the primary screen (provider/tier as recorded). */
+  readonly planProvider?: string;
+  readonly planTier?: string;
+  readonly windows: Section<readonly OverviewWindowView[]>;
+  readonly hint: Section<OverviewHintView>;
+  readonly windowBar: Section<OverviewWindowBarView>;
+  readonly models: Section<readonly OverviewModelView[]>;
+  readonly reconciliation: Section<readonly ReconciliationRowView[]>;
+}
+
 // --- F6 transfer preview/report (design §4.6). Artifact ids use the
 // stricter launch-ID pattern; labels are fixed generic strings
 // derived from id/kind, never filenames or paths. ---

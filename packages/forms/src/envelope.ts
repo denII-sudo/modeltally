@@ -290,7 +290,7 @@ function validAmount(v: unknown): boolean {
  * object or array — must be a non-negative integer string.
  */
 const SCALAR_COUNT_KEYS = new Set([
-  "count", "rows", "revisions", "outcomes", "fullFacts", "partialFacts",
+  "count", "tokens", "rows", "revisions", "outcomes", "fullFacts", "partialFacts",
   "unpricedRevisions", "pricingAttempts", "successes", "failures", "total",
   "manual", "automatic", "untaggedFailures", "outcomesSeen",
   "tierMinContextTokens", "sizeBytes", "payloadMaxBytes", "payloadTtlMs",
@@ -315,6 +315,11 @@ const FIELD_UNIT_EXPECTATIONS: Readonly<Record<string, string>> = {
   knownSubtotal: "exact_scaled_usd",
   listUsdEquivalent: "exact_scaled_usd",
   usedPercent: "percent_scaled",
+  remainingUpperBoundPercent: "percent_scaled",
+  shareOfCapPercent: "percent_scaled",
+  shareOfMonthPercent: "percent_scaled",
+  observedUsedPercent: "percent_scaled",
+  computedUsedPercentOfCap: "percent_scaled",
   computed: "percent_scaled",
   reported: "percent_scaled",
   share: "percent_scaled",

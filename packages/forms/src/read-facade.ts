@@ -21,6 +21,8 @@ import {
   type RevisionDetailRow,
 } from "../../../src/adapters/sidecar/sidecar.js";
 import type { PricedFact, StoredOutcome } from "../../../src/core/ports.js";
+import { parseCostLinesJson } from "../../../src/core/pricing.js";
+import type { TokenKind, TokenUnit } from "../../../src/domain/tokens.js";
 import type { CatalogSnapshot } from "../../../src/core/catalog.js";
 import type { Plan, PlanVersion } from "../../../src/domain/plans.js";
 import type { RuleAssertionInput } from "../../../src/core/observations.js";
@@ -81,6 +83,25 @@ export interface ReportInputs {
   /** Candidate-population revisions without a selected priced fact. */
   readonly unpricedFacts: readonly UnpricedRevision[];
   readonly unpricedTruncated: boolean;
+}
+
+/** One stored priced line of a selected fact (overview token bars).
+ *  Amounts/counts are the stored line values, parsed with the same
+ *  strict parser as fact detail — never recomputed here. */
+export interface FactLineRow {
+  readonly factId: string;
+  readonly kind: TokenKind;
+  readonly unit: TokenUnit;
+  readonly count: bigint;
+  readonly exactScaledUsd: bigint;
+}
+
+/** ReportInputs plus stored lines for the selected facts. */
+export interface OverviewReadInputs extends ReportInputs {
+  readonly factLines: readonly FactLineRow[];
+  /** Some at_time full facts had no usable stored lines; their
+   *  token components are unknown, never zero. */
+  readonly factLinesMissing: boolean;
 }
 
 export interface UnpricedRevision {
@@ -251,6 +272,9 @@ export interface FormsReadPort {
   sidecarSection(nowMs: number): Section<SidecarStatusData>;
   /** F1 inputs in one transaction; requires an opened sidecar. */
   reportInputs(): ReportInputs;
+  /** Overview inputs in one transaction (report facts + stored
+   *  lines of the selected facts); requires an opened sidecar. */
+  overviewInputs(): OverviewReadInputs;
   factDetail(factId: string): FactDetailRow | undefined;
   revisionDetail(revisionId: string): RevisionDetailRow | undefined;
   tariffInputs(revisionId: string, asOfMs: number): TariffReportReadInputs;
@@ -576,6 +600,66 @@ export function openFormsReadPort(options: OpenFormsReadOptions): FormsReadPort 
           deviceId: current.store.deviceId(tx),
           unpricedFacts: unpriced.facts,
           unpricedTruncated: unpriced.truncated,
+        };
+      });
+    },
+    overviewInputs() {
+      if (opened === undefined) throw new Error("forms read: sidecar unavailable");
+      const current = opened;
+      return current.database.transaction((tx): OverviewReadInputs => {
+        const facts = current.store.listPricedFacts(tx);
+        const unpriced = unpricedCandidates(tx, facts, options.unpricedLimit);
+        // Stored lines for exactly the selected facts, fetched in
+        // chunks and parsed with the fact-detail parser. A fact
+        // whose lines fail strict parsing contributes no lines and
+        // is disclosed via factLinesMissing, never as zeros.
+        const factIds = facts.flatMap((f) => (f.factId !== undefined ? [String(f.factId)] : []));
+        const factLines: FactLineRow[] = [];
+        let factLinesMissing = facts.some((f) => f.factId === undefined);
+        const seenFactIds = new Set<string>();
+        for (let i = 0; i < factIds.length; i += 500) {
+          const chunk = factIds.slice(i, i + 500);
+          const placeholders = chunk.map(() => "?").join(", ");
+          for (const row of queryAll(tx,
+            `SELECT fact_id, lines_json, algo_version, exact_scaled_usd
+             FROM msg_cost WHERE fact_id IN (${placeholders})`, chunk)) {
+            const factId = String(row["fact_id"]);
+            seenFactIds.add(factId);
+            let exact: bigint;
+            try {
+              exact = BigInt(String(row["exact_scaled_usd"] ?? "0"));
+            } catch {
+              factLinesMissing = true;
+              continue;
+            }
+            try {
+              const parsed = parseCostLinesJson(
+                row["lines_json"] === null || row["lines_json"] === undefined
+                  ? null : String(row["lines_json"]),
+                { algoVersion: String(row["algo_version"] ?? ""), expectedExactScaledUsd: exact },
+              );
+              for (const line of parsed.lines) {
+                factLines.push({
+                  factId, kind: line.kind, unit: line.unit,
+                  count: line.count, exactScaledUsd: line.exactScaledUsd,
+                });
+              }
+            } catch {
+              factLinesMissing = true;
+            }
+          }
+        }
+        if (seenFactIds.size < new Set(factIds).size) factLinesMissing = true;
+        return {
+          facts,
+          snapshots: current.store.listSnapshots(tx),
+          plans: current.store.listPlans(tx),
+          residuals: current.store.listLatestObservedResidualWindows(tx),
+          deviceId: current.store.deviceId(tx),
+          unpricedFacts: unpriced.facts,
+          unpricedTruncated: unpriced.truncated,
+          factLines,
+          factLinesMissing,
         };
       });
     },

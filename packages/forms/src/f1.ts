@@ -125,7 +125,7 @@ function factExact(fact: PricedFact): bigint {
   return fact.completeness === "full" ? fact.exactScaledUsd : fact.knownExactScaledUsd;
 }
 
-function provenanceForFacts(
+export function provenanceForFacts(
   facts: readonly PricedFact[],
   snapshots: readonly CatalogSnapshot[],
   localDeviceId: string | undefined,
