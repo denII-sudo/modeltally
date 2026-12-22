@@ -5,85 +5,107 @@ import {
   type ParsedRoute, type RouteName,
 } from "../../src/routes.js";
 import type {
-  ExactCost, ModelCardData, ModelListData, Percent, PercentDelta, PlanData,
-  Provenance, QuotaData, RuleDetailData, RuleListData, RulePredicateView,
-  Section, SpendDetailData, SpendListData, SpendResponseData, TariffReportView,
+  ExactCost, ModelCardData, ModelListData, OverviewBucket, OverviewData,
+  OverviewModelView, OverviewWindowView, Percent, PercentDelta, PlanData,
+  Provenance, RuleDetailData, RuleListData, RulePredicateView,
+  Section, SpendDetailData, SpendListData, SpendResponseData, TariffReportView, TokenKind,
   TransferResponseData,
   ViewEnvelope,
 } from "../../src/contract.js";
 import {
-  formatLocalWithZone, isoToWallInput, localOffsetEastMinutes, wallTimeToIso,
+  isoToWallInput, localOffsetEastMinutes, wallTimeToIso,
 } from "../../src/datetime.js";
 import "./styles.css";
 
 const NAV: readonly { readonly name: RouteName; readonly label: string; readonly href: string }[] = [
-  { name: "quota", label: "Quota", href: "#/quota" },
-  { name: "spend", label: "Spend", href: "#/spend" },
-  { name: "models", label: "Models", href: "#/models" },
-  { name: "modelCard", label: "Model card", href: "#/models" },
-  { name: "plan", label: "Plan", href: "#/plan" },
-  { name: "rules", label: "Rules", href: "#/rules" },
-  { name: "ruleDetail", label: "Rule detail", href: "#/rules" },
-  { name: "status", label: "Data status", href: "#/status" },
-  { name: "transfer", label: "Transfer", href: "#/transfer" },
+  { name: "quota", label: "Квота", href: "#/quota" },
+  { name: "spend", label: "Расходы", href: "#/spend" },
+  { name: "models", label: "Модели", href: "#/models" },
 ];
+const AUDIT_NAV: readonly { readonly name: RouteName; readonly label: string; readonly href: string }[] = [
+  { name: "plan", label: "План", href: "#/plan" },
+  { name: "rules", label: "Правила", href: "#/rules" },
+  { name: "status", label: "Проверка данных", href: "#/status" },
+  { name: "transfer", label: "Перенос", href: "#/transfer" },
+];
+/** Nav entry that owns a detail route (aria-current). */
+function navNameFor(route: RouteName): RouteName {
+  if (route === "modelCard") return "models";
+  if (route === "ruleDetail") return "rules";
+  return route;
+}
 
 const TITLES: Record<RouteName, string> = {
-  quota: "Quota",
-  spend: "Spend",
-  models: "Models",
-  modelCard: "Model card",
-  plan: "Plan",
-  rules: "Rules",
-  ruleDetail: "Rule detail",
-  status: "Data status",
-  transfer: "Transfer",
+  quota: "Квота",
+  spend: "Расходы",
+  models: "Модели",
+  modelCard: "Карточка модели",
+  plan: "План",
+  rules: "Правила",
+  ruleDetail: "Правило",
+  status: "Проверка данных",
+  transfer: "Перенос",
 };
 
 // Client-owned localized strings (server sends codes only).
 const ERROR_TEXT: Record<string, string> = {
-  invalid_selector: "The link or filters are invalid.",
-  not_found: "Nothing was found for this link.",
-  sidecar_missing: "The sidecar database is missing. Start the server again after closing other programs that use it, or check the launch configuration.",
-  source_missing: "The source database is missing.",
-  unsupported_layout: "The sidecar database layout is unsupported. It is not migrated automatically.",
-  schema_gate_failed: "The source database did not pass its schema check.",
-  sidecar_busy: "The sidecar database is busy. Close the other program and restart the server.",
-  io_failed: "The data could not be read.",
-  artifact_missing: "The selected transfer artifact file is missing.",
-  artifact_unreadable: "The selected transfer artifact file could not be read.",
-  artifact_invalid: "The selected transfer artifact is not a valid file for this preview.",
-  artifact_checksum_missing: "The selected transfer artifact has no payload checksum.",
-  artifact_checksum_malformed: "The selected transfer artifact checksum is malformed.",
-  artifact_checksum_mismatch: "The selected transfer artifact checksum does not match its contents (file changed or corrupted).",
-  artifact_version_unsupported: "The selected transfer artifact uses an unsupported schema version.",
-  artifact_unsafe_timestamp: "The selected transfer artifact has an unsafe timestamp.",
-  internal_error: "Something went wrong while reading the data.",
+  invalid_selector: "Ссылка или фильтры указаны неверно.",
+  not_found: "По этой ссылке ничего не найдено.",
+  sidecar_missing: "База ModelTally не найдена. Закройте другие программы, которые её используют, и запустите сервер снова, или проверьте параметры запуска.",
+  source_missing: "Исходная база OpenCode не найдена.",
+  unsupported_layout: "Раскладка базы ModelTally не поддерживается. Автоматической миграции нет.",
+  schema_gate_failed: "Исходная база не прошла проверку схемы.",
+  sidecar_busy: "База ModelTally занята. Закройте другую программу и перезапустите сервер.",
+  io_failed: "Данные не удалось прочитать.",
+  artifact_missing: "Выбранный файл переноса не найден.",
+  artifact_unreadable: "Выбранный файл переноса не удалось прочитать.",
+  artifact_invalid: "Выбранный файл переноса не подходит для предпросмотра.",
+  artifact_checksum_missing: "У выбранного файла переноса нет контрольной суммы.",
+  artifact_checksum_malformed: "Контрольная сумма выбранного файла переноса указана неверно.",
+  artifact_checksum_mismatch: "Контрольная сумма выбранного файла не совпадает с содержимым (файл изменён или повреждён).",
+  artifact_version_unsupported: "Выбранный файл переноса использует неподдерживаемую версию схемы.",
+  artifact_unsafe_timestamp: "У выбранного файла переноса ненадёжное время.",
+  internal_error: "Что-то пошло не так при чтении данных.",
 };
 const NOTICE_TEXT: Record<string, string> = {
-  coverage_provisional: "Coverage is provisional: this is not proven account-wide coverage.",
-  observation_reset_passed: "The reset time has passed.",
-  observation_stale: "The observation is stale.",
-  partial_facts_excluded: "Partial facts are excluded from totals.",
-  snapshot_archived: "This catalog snapshot is archived (not trusted).",
-  catalog_stale: "This catalog snapshot is stale by age.",
-  identity_config_invalid: "Some local identity entries were invalid and ignored.",
-  payload_evicted: "Some stored payloads were evicted; metadata only is shown.",
-  privacy_policy_applied: "An owner privacy policy layer was applied.",
-  counterfactual_excluded: "Counterfactual era shares are comparison assumptions and are excluded from quota totals.",
-  assumption_used: "A derived/assumed value is used; assumed fields are named.",
-  rule_unverified: "This rule is imported and unverified.",
-  report_unmatched: "No matching report is recorded.",
+  coverage_provisional: "Покрытие предварительное: это не доказанное покрытие всего аккаунта.",
+  observation_reset_passed: "Время сброса уже прошло.",
+  observation_stale: "Наблюдение устарело.",
+  partial_facts_excluded: "Частичные факты исключены из итогов.",
+  snapshot_archived: "Этот снимок каталога в архиве (не доверенный).",
+  catalog_stale: "Этот снимок каталога устарел по возрасту.",
+  identity_config_invalid: "Некоторые локальные записи о себе были неверны и пропущены.",
+  payload_evicted: "Часть сохранённых данных вытеснена; показаны только метаданные.",
+  privacy_policy_applied: "Применена ваша политика приватности.",
+  counterfactual_excluded: "Контрфактические доли эпох — допущения для сравнения, в итоги квоты не входят.",
+  assumption_used: "Использовано производное/допущенное значение; допущенные поля названы.",
+  rule_unverified: "Это правило импортировано и не проверено.",
+  report_unmatched: "Совпадающий отчёт не записан.",
 };
 const UNKNOWN_TEXT: Record<string, string> = {
-  not_recorded: "not recorded",
-  no_source: "no source",
-  insufficient_evidence: "insufficient evidence",
-  incomparable_scope: "incomparable scope",
-  unsupported: "unsupported",
-  invalid_data: "invalid data",
-  request_failed: "request failed",
+  not_recorded: "не записано",
+  no_source: "нет источника",
+  insufficient_evidence: "недостаточно данных",
+  incomparable_scope: "несопоставимый охват",
+  unsupported: "не поддерживается",
+  invalid_data: "некорректные данные",
+  request_failed: "не удалось получить",
 };
+const DIMENSION_RU: Record<string, string> = {
+  view: "вид", source: "источник", sidecar: "база", facts: "факты",
+  tokens: "токены", rate: "цена", denominator: "знаменатель", share: "доля квоты",
+  coverage: "покрытие", provider_window: "окна провайдера",
+  reconciliation: "сверка", spend: "расходы", host_catalog: "каталог хоста",
+  privacy: "приватность", outcomes: "исходы", plan: "план", catalog: "каталог",
+  rules: "правила", observations: "наблюдения", ingest: "загрузка",
+  retention: "хранение", launches: "запуски", generations: "поколения",
+  counts: "счётчики", artifact: "файл переноса", report: "отчёт",
+  tariff_report: "тарифный отчёт", identity: "установка",
+};
+function completenessWord(completeness: string | undefined): string {
+  return completeness === "known" ? "полные"
+    : completeness === "partial" ? "частичные" : "неизвестно";
+}
 
 function genericCodeText(map: Record<string, string>, code: string): string {
   return map[code] ?? "Unavailable.";
@@ -115,9 +137,9 @@ function EnvelopeMessages(props: { readonly env: EnvelopeLike }) {
       </Show>
       <Show when={props.env.completeness === "partial" || props.env.completeness === "unknown"}>
         <p>
-          <span class="badge">{props.env.completeness}</span>
+          <span class="badge">{completenessWord(props.env.completeness)}</span>
           {(props.env.unknown ?? []).map((u) => (
-            <span class="badge">{`${u.code ?? "view"}: ${genericCodeText(UNKNOWN_TEXT, u.reason ?? "")}`}</span>
+            <span class="badge">{`${DIMENSION_RU[u.code ?? ""] ?? "данные"}: ${genericCodeText(UNKNOWN_TEXT, u.reason ?? "")}`}</span>
           ))}
         </p>
       </Show>
@@ -131,7 +153,7 @@ function SectionFields(props: { readonly label: string; readonly section: Envelo
   return (
     <section aria-label={props.label}>
       <h3>{props.label}</h3>
-      <p><span class="badge">{props.section.completeness ?? "unknown"}</span></p>
+      <p><span class="badge">{completenessWord(props.section.completeness)}</span></p>
       <EnvelopeMessages env={props.section} />
       <Show when={rows().length > 0} fallback={<p>No data.</p>}>
         <dl>
@@ -1310,7 +1332,7 @@ function apiPathForRoute(route: ParsedRoute): string {
   const qs = new URLSearchParams(route.query).toString();
   const suffix = qs === "" ? "" : `?${qs}`;
   switch (route.name) {
-    case "quota": return `/api/v1/quota${suffix}`;
+    case "quota": return `/api/v1/overview${suffix}`;
     case "spend": return `/api/v1/spend${suffix}`;
     case "models": return `/api/v1/models${suffix}`;
     case "modelCard":
@@ -1328,11 +1350,6 @@ type FetchState =
   | { readonly kind: "envelope"; readonly env: ViewEnvelope<unknown> }
   | { readonly kind: "network_error" };
 
-/** Percentage-point formatting for PercentDelta values (never %). */
-function formatScaledDelta(scaled: string): string {
-  return `${formatScaledPercent(scaled).replace(/%$/, "")} pp`;
-}
-
 function formatScaledPercent(scaled: string): string {
   let value: bigint;
   try { value = BigInt(scaled); } catch { return scaled; }
@@ -1341,6 +1358,134 @@ function formatScaledPercent(scaled: string): string {
   const whole = abs / 1_000_000n;
   const frac = (abs % 1_000_000n).toString().padStart(6, "0").replace(/0+$/, "");
   return `${sign}${whole.toString()}${frac === "" ? "" : `.${frac}`}%`;
+}
+
+/** Half-even quotient for non-negative bigints (human rounding). */
+function roundHalfEvenDiv(value: bigint, divisor: bigint): bigint {
+  const q = value / divisor;
+  const r = value % divisor;
+  const twice = r * 2n;
+  if (twice > divisor) return q + 1n;
+  if (twice === divisor && q % 2n === 1n) return q + 1n;
+  return q;
+}
+
+function groupInt(value: bigint): string {
+  const negative = value < 0n;
+  const digits = (negative ? -value : value).toString();
+  const grouped = digits.replace(/\B(?=(\d{3})+(?!\d))/g, " ");
+  return `${negative ? "−" : ""}${grouped}`;
+}
+
+/** ru-RU percent, one decimal, half-even: `81,1%`, `12%`, `<0,1%`. */
+function formatPercentHuman(scaled: string): string {
+  let value: bigint;
+  try { value = BigInt(scaled); } catch { return scaled; }
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const tenths = roundHalfEvenDiv(abs, 100_000n);
+  if (tenths === 0n) return abs === 0n ? "0%" : "<0,1%";
+  const whole = tenths / 10n;
+  const frac = tenths % 10n;
+  return `${negative ? "−" : ""}${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}%`;
+}
+
+/** Money from exact scaled USD: `$25,86`, below a cent `$0,004`. */
+function formatMoneyHuman(scaledExact: string): string {
+  let value: bigint;
+  try { value = BigInt(scaledExact); } catch { return scaledExact; }
+  const negative = value < 0n;
+  const abs = negative ? -value : value;
+  const cents = roundHalfEvenDiv(abs, 100_000_000n);
+  const sign = negative && abs !== 0n ? "−" : "";
+  if (cents >= 1n) {
+    const dollars = cents / 100n;
+    const rest = (cents % 100n).toString().padStart(2, "0");
+    return rest === "00" ? `${sign}$${groupInt(dollars)}` : `${sign}$${groupInt(dollars)},${rest}`;
+  }
+  const thousandths = roundHalfEvenDiv(abs, 10_000_000n);
+  if (thousandths > 0n) return `${sign}$0,${thousandths.toString().padStart(3, "0")}`;
+  return abs === 0n ? "$0" : "<$0,001";
+}
+
+/** Money from USD micros (catalog prices, denominators). */
+function formatUsdMicrosHuman(micros: string): string {
+  let value: bigint;
+  try { value = BigInt(micros); } catch { return micros; }
+  const cents = roundHalfEvenDiv(value, 10_000n);
+  if (cents >= 1n) {
+    const dollars = cents / 100n;
+    const rest = (cents % 100n).toString().padStart(2, "0");
+    return rest === "00" ? `$${groupInt(dollars)}` : `$${groupInt(dollars)},${rest}`;
+  }
+  const thousandths = roundHalfEvenDiv(value, 1_000n);
+  if (thousandths > 0n) return `$0,${thousandths.toString().padStart(3, "0")}`;
+  return value === 0n ? "$0" : "<$0,001";
+}
+
+/** Token counts compactly: `40,3M`, `1,2K`; full value stays in title. */
+function formatTokensHuman(count: string): string {
+  let value: bigint;
+  try { value = BigInt(count); } catch { return count; }
+  if (value >= 1_000_000n) {
+    const tenths = roundHalfEvenDiv(value, 100_000n);
+    const whole = tenths / 10n;
+    const frac = tenths % 10n;
+    return `${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}M`;
+  }
+  if (value >= 1_000n) {
+    const tenths = roundHalfEvenDiv(value, 100n);
+    const whole = tenths / 10n;
+    const frac = tenths % 10n;
+    return `${groupInt(whole)}${frac === 0n ? "" : `,${frac.toString()}`}K`;
+  }
+  return groupInt(value);
+}
+
+function formatCountHuman(count: string | undefined): string {
+  if (count === undefined) return "неизвестно";
+  try { return groupInt(BigInt(count)); } catch { return count; }
+}
+
+function pluralRu(n: number, forms: readonly [string, string, string]): string {
+  const mod10 = n % 10;
+  const mod100 = n % 100;
+  if (mod10 === 1 && mod100 !== 11) return forms[0];
+  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return forms[1];
+  return forms[2];
+}
+
+/** Short local time: `14:32` today, `05.01 14:32` otherwise. */
+function formatTimeShort(ms: number): string {
+  const d = new Date(ms);
+  if (!Number.isFinite(d.getTime())) return String(ms);
+  const pad = (v: number) => String(v).padStart(2, "0");
+  const hm = `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const now = new Date();
+  const sameDay = d.getFullYear() === now.getFullYear() &&
+    d.getMonth() === now.getMonth() && d.getDate() === now.getDate();
+  return sameDay ? hm : `${pad(d.getDate())}.${pad(d.getMonth() + 1)} ${hm}`;
+}
+
+function formatCountdown(targetMs: number, nowMs: number): string {
+  const diff = targetMs - nowMs;
+  if (diff <= 0) return "сброс прошёл";
+  const minutes = Math.round(diff / 60_000);
+  if (minutes < 60) return `через ${minutes} мин`;
+  const hours = Math.round(diff / 3_600_000);
+  if (hours < 48) return `через ${hours} ${pluralRu(hours, ["час", "часа", "часов"])}`;
+  const days = Math.round(diff / 86_400_000);
+  return `через ${days} ${pluralRu(days, ["день", "дня", "дней"])}`;
+}
+
+function formatAgeAgo(fromMs: number, nowMs: number): string {
+  const diff = Math.max(0, nowMs - fromMs);
+  const minutes = Math.floor(diff / 60_000);
+  if (minutes < 60) return `${minutes} мин назад`;
+  const hours = Math.floor(diff / 3_600_000);
+  if (hours < 48) return `${hours} ${pluralRu(hours, ["час", "часа", "часов"])} назад`;
+  const days = Math.floor(diff / 86_400_000);
+  return `${days} ${pluralRu(days, ["день", "дня", "дней"])} назад`;
 }
 
 function ModelCardLink(props: { readonly provider?: string; readonly model?: string }) {
@@ -1352,10 +1497,9 @@ function ModelCardLink(props: { readonly provider?: string; readonly model?: str
 function TimeText(props: { readonly ms: number }) {
   const asDate = new Date(props.ms);
   const iso = Number.isFinite(asDate.getTime()) ? asDate.toISOString() : String(props.ms);
-  // formatLocalWithZone avoids the V8 "Invalid option" throw from
-  // combining style+timeZoneName in one Intl call (round-6 blocker).
-  const local = formatLocalWithZone(props.ms);
-  return <time dateTime={iso} title={iso}>{`${local} (${iso})`}</time>;
+  // Short visible form (HH:MM today); the full ISO stays in title
+  // for drill-down instead of printing both everywhere.
+  return <time dateTime={iso} title={iso}>{formatTimeShort(props.ms)}</time>;
 }
 
 /** Half-even rounding of exact_scaled_usd (÷10^10) to USD micros,
@@ -1465,105 +1609,406 @@ function CliCommandsHint() {
   );
 }
 
-function QuotaView(props: { readonly env: ViewEnvelope<QuotaData> }) {
+const WINDOW_LABEL_RU: Record<string, string> = {
+  rolling: "5 часов",
+  weekly: "Неделя",
+  monthly: "Месяц",
+};
+const BUCKET_LABEL_RU: Record<OverviewBucket, string> = {
+  input: "Вход",
+  cache_read: "Чтение кэша",
+  cache_write: "Запись кэша",
+  output: "Выход (с рассуждениями)",
+  other: "Прочее",
+};
+const BAR_COLORS: readonly string[] = [
+  "#0b7a5c", "#1d4ed8", "#b45309", "#b42318",
+  "#6d28d9", "#0e7490", "#be185d", "#4d7c0f",
+];
+const RECON_STATUS_RU: Record<string, string> = {
+  provisional: "предварительно",
+  incomparable: "несопоставимо",
+  computed_only: "только расчёт",
+};
+
+function providerLabelRu(provider: string): string {
+  return provider === "opencode-go" ? "OpenCode Go" : provider;
+}
+function tierLabelRu(tier: string): string {
+  return tier === "go" ? "Go" : tier === "plus" ? "Go Plus" : tier;
+}
+function scaledPercentToWidth(scaled: string): number {
+  try {
+    const bp = (BigInt(scaled) * 10_000n) / 100_000_000n;
+    return Math.min(100, Number(bp) / 100);
+  } catch {
+    return 0;
+  }
+}
+function bigIntOf(scaled: string | undefined): bigint {
+  if (scaled === undefined) return 0n;
+  try { return BigInt(scaled); } catch { return 0n; }
+}
+
+function OverviewModelCard(props: { readonly card: OverviewModelView }) {
+  const card = () => props.card;
+  const totalAmount = () => (card().components ?? []).reduce(
+    (acc, c) => acc + bigIntOf(c.amount?.value), 0n);
+  const totalTokens = () => (card().components ?? []).reduce(
+    (acc, c) => acc + bigIntOf(c.tokens), 0n);
+  const bucketWidth = (amount?: string, tokens?: string): number => {
+    const totalA = totalAmount();
+    if (totalA > 0n && amount !== undefined) {
+      return Number((bigIntOf(amount) * 10_000n) / totalA) / 100;
+    }
+    const totalT = totalTokens();
+    if (totalT > 0n && tokens !== undefined) {
+      return Number((bigIntOf(tokens) * 10_000n) / totalT) / 100;
+    }
+    return 0;
+  };
+  const priceParts = () => {
+    const byKind = new Map((card().prices ?? []).map((p) => [p.kind, p.rate]));
+    const pick = (kind: TokenKind) => byKind.get(kind);
+    const out: string[] = [];
+    const rows: readonly (readonly [string, TokenKind])[] = [
+      ["Вход", "input"],
+      ["Чтение кэша", "cache_read"],
+      ["Запись кэша", "cache_write"],
+      ["Выход", "output"],
+    ];
+    for (const [label, kind] of rows) {
+      const rate = pick(kind) ?? (kind === "output" ? pick("reasoning") : undefined);
+      if (rate !== undefined) {
+        out.push(`${label} ${formatUsdMicrosHuman(rate.value)}${rate.perUnit === "tokens" ? "" : `/${rate.perUnit}`}`);
+      }
+    }
+    return out;
+  };
+  const factsCount = () => {
+    try { return Number(BigInt(card().facts)); } catch { return 0; }
+  };
+  return (
+    <article class="ov-card">
+      <Show when={card().hostAllowed === "denied"}>
+        <p><span class="badge badge-danger">Хостом не разрешена</span></p>
+      </Show>
+      <h3>
+        <a href={buildHash(["models", card().provider, card().model])}>{card().model}</a>
+      </h3>
+      <p class="ov-card-provider">{providerLabelRu(card().provider)}</p>
+      <p class="ov-card-share">
+        <Show when={card().share !== undefined} fallback={<>доля квоты неизвестна</>}>
+          {formatPercentHuman(card().share?.value ?? "")}
+          {" квоты"}
+        </Show>
+      </p>
+      <p class="ov-card-sub">
+        <Show when={card().amount !== undefined} fallback={<>сумма неизвестна</>}>
+          <span title={card().amount?.value}>{formatMoneyHuman(card().amount?.value ?? "")}</span>
+        </Show>
+        {" · "}
+        {`${formatCountHuman(card().facts)} ${pluralRu(factsCount(), ["запрос", "запроса", "запросов"])}`}
+      </p>
+      <Show when={(card().components ?? []).length > 0} fallback={
+        <p class="ov-card-note">Состав счёта по видам токенов неизвестен.</p>
+      }>
+        <div class="ov-tokenbar" role="img" aria-label={`Состав счёта: ${(card().components ?? []).map((c) => BUCKET_LABEL_RU[c.bucket]).join(", ")}`}>
+          {(card().components ?? []).map((c) => (
+            <span
+              class={`ov-tokenbar-seg ov-bucket-${c.bucket}`}
+              style={{ width: `${bucketWidth(c.amount?.value, c.tokens)}%` }}
+            />
+          ))}
+        </div>
+        <ul class="ov-legend">
+          {(card().components ?? []).map((c) => (
+            <li>
+              <span class={`ov-swatch ov-bucket-${c.bucket}`} aria-hidden="true" />
+              {BUCKET_LABEL_RU[c.bucket]}
+              {c.tokens !== undefined
+                ? <>{" · "}<span title={`${formatCountHuman(c.tokens)} токенов`}>{formatTokensHuman(c.tokens)}</span></>
+                : null}
+              {c.amount !== undefined
+                ? <>{" · "}<span title={c.amount.value}>{formatMoneyHuman(c.amount.value)}</span></>
+                : null}
+            </li>
+          ))}
+        </ul>
+      </Show>
+      <p class="ov-card-note">
+        <Show when={priceParts().length > 0} fallback={<>Цена каталога неизвестна.</>}>
+          {`${priceParts().join(" · ")} за 1M`}
+        </Show>
+      </p>
+      <Show when={card().denominator !== undefined}>
+        <p class="ov-card-note">
+          {`100% квоты на этой модели = ${formatUsdMicrosHuman(card().denominator?.value ?? "")}`}
+        </p>
+      </Show>
+    </article>
+  );
+}
+
+function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
   const data = () => props.env.data;
-  const windows = () => data()?.windows;
-  const reconciliation = () => data()?.reconciliation;
+  const nowMs = () => props.env.generatedAtMs;
+  const windows = () => data()?.windows.data ?? [];
+  const sortedWindows = createMemo(() => [...windows()].sort((a, b) => {
+    const rank = (w: OverviewWindowView) =>
+      w.resetPassed === true ? 2 : w.remainingUpperBoundPercent !== undefined ? 0 : 1;
+    if (rank(a) !== rank(b)) return rank(a) - rank(b);
+    const ra = bigIntOf(a.remainingUpperBoundPercent?.value);
+    const rb = bigIntOf(b.remainingUpperBoundPercent?.value);
+    if (ra !== rb) return ra < rb ? -1 : 1;
+    const order = (k: string) => k === "rolling" ? 0 : k === "weekly" ? 1 : k === "monthly" ? 2 : 3;
+    return order(a.windowKey) - order(b.windowKey);
+  }));
+  const hint = () => data()?.hint.data;
+  const observedMs = () => hint()?.observedAtMs ?? sortedWindows()[0]?.observedAtMs;
+  const completeness = () => data()?.hint.completeness ?? data()?.windows.completeness;
+  const bar = () => data()?.windowBar;
+  const barData = () => bar()?.data;
+  const models = () => data()?.models.data ?? [];
+  const freeCards = () => models().filter((m) => m.era === "free");
+  const paidCards = () => models().filter((m) => m.era !== "free");
+  const freeFacts = () => freeCards().reduce((acc, m) => acc + bigIntOf(m.facts), 0n);
+  const pointsOfMonth = (pctOfCapScaled: bigint, capScaled: bigint): string =>
+    formatPercentHuman(((pctOfCapScaled * capScaled) / 100_000_000n).toString());
+
+  const hintText = () => {
+    const h = hint();
+    if (h === undefined) return null;
+    const win = h.windowKey !== undefined
+      ? `в окне «${WINDOW_LABEL_RU[h.windowKey] ?? h.windowKey}»` : "";
+    switch (h.kind) {
+      case "no_data":
+        return <>Сохранённого наблюдения провайдера нет. Ниже — только расчёт ModelTally по сохранённым фактам; остаток не показываем.</>;
+      case "stale":
+        return <>Наблюдение провайдера устарело: сброс уже прошёл. Живого остатка нет — цифры относятся к моменту наблюдения.</>;
+      case "partial":
+        return <>Часть окон неизвестна — совет не даю. Смотрите плитки окон и состав квоты ниже.</>;
+      case "reset_soon":
+        return <>Сброс окна {win} скоро{h.resetsAtMs !== undefined ? <> ({formatCountdown(h.resetsAtMs, nowMs())})</> : null} — проще подождать.</>;
+      case "tight":
+        return <>Запас на исходе: {win} осталось не более {h.remainingUpperBoundPercent !== undefined ? formatPercentHuman(h.remainingUpperBoundPercent.value) : "неизвестно"}{h.resetsAtMs !== undefined ? <> до сброса</> : null}. Экономьте платную квоту; это верхняя граница по наблюдению, а не живой остаток.</>;
+      case "ok":
+        return <>По наблюдению{h.observedAtMs !== undefined ? <> от {formatTimeShort(h.observedAtMs)}</> : null} запас {win} — не более {h.remainingUpperBoundPercent !== undefined ? formatPercentHuman(h.remainingUpperBoundPercent.value) : "неизвестно"}.</>;
+      default:
+        return null;
+    }
+  };
+
   return (
     <>
-      <EnvelopeMessages env={props.env} />
-      <section aria-label="Last observation">
-        <h2>Last observation</h2>
-        <p>
-          <a href={buildHash(["status"], { section: "catalog" })}>Catalog status and freshness</a>
-          {" — Host limits: No source in standalone v1 (persisted observations only)."}
+      <Show when={data() !== undefined} fallback={<EnvelopeMessages env={props.env} />}>
+        <p class="ov-header">
+          <strong>
+            {data()?.planProvider !== undefined
+              ? `${providerLabelRu(data()?.planProvider as string)}${data()?.planTier !== undefined ? ` · ${tierLabelRu(data()?.planTier as string)}` : ""}`
+              : "ModelTally"}
+          </strong>
+          {" · "}
+          {observedMs() !== undefined
+            ? <>Данные на {formatTimeShort(observedMs() as number)} ({formatAgeAgo(observedMs() as number, nowMs())})</>
+            : "Сохранённые данные"}
+          {" · "}
+          <span class="badge">{completenessWord(completeness())}</span>
+          {hint()?.kind === "stale" ? <span class="badge">устарело</span> : null}
         </p>
-        <Show when={windows()?.data !== undefined} fallback={<EnvelopeMessages env={windows() ?? props.env} />}>
-          <Show when={(windows()?.data ?? []).length > 0} fallback={
-            <div class="state-box"><p>No provider observation recorded.</p><CliCommandsHint /></div>
+        <Show when={hintText() !== null}>
+          <p class="ov-hint" role="status">{hintText()}</p>
+        </Show>
+
+        <section aria-label="Окна квоты">
+          <h2 class="sr-only">Окна квоты</h2>
+          <Show when={sortedWindows().length > 0} fallback={
+            <div class="state-box">
+              <p>Нет сохранённого наблюдения провайдера.</p>
+              <p>Остаток не показываем: ниже может быть только расчёт ModelTally по сохранённым фактам.</p>
+            </div>
           }>
-            <table>
-              <caption>Last observed provider windows (stored observations, not live quota)</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Account scope</th>
-                  <th scope="col">Window</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Used (reported)</th>
-                  <th scope="col">Reset</th>
-                  <th scope="col">Observed at</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(windows()?.data ?? []).map((w) => (
-                  <tr>
-                    <td>{w.accountScope}</td>
-                    <td>{w.windowKey}</td>
-                    <td>{w.status}{w.resetPassed === true ? " — reset passed" : ""}</td>
-                    <td><PercentText value={w.usedPercent} /></td>
-                    <td>{w.resetsAtMs !== undefined ? <TimeText ms={w.resetsAtMs} /> : "unknown"}</td>
-                    <td>
-                      <TimeText ms={w.observedAtMs} />
-                      {" "}
-                      <a href={buildHash(["status"], { section: "observations" })}>
-                        residual observation <code>{w.observationId}</code>
+            <div class="ov-tiles">
+              {sortedWindows().map((w) => (
+                <article class="ov-tile">
+                  <h3>{WINDOW_LABEL_RU[w.windowKey] ?? w.windowKey}</h3>
+                  <Show when={w.resetPassed === true} fallback={
+                    <Show when={w.remainingUpperBoundPercent !== undefined} fallback={
+                      <p class="ov-tile-big">остаток неизвестен</p>
+                    }>
+                      <p class="ov-tile-big">
+                        Осталось не более {formatPercentHuman(w.remainingUpperBoundPercent?.value ?? "")}
+                      </p>
+                    </Show>
+                  }>
+                    <p class="ov-tile-big">
+                      Израсходовано {w.usedPercent !== undefined ? formatPercentHuman(w.usedPercent.value) : "неизвестно"}
+                    </p>
+                    <p><span class="badge">устарело · сброс прошёл</span></p>
+                  </Show>
+                  <p class="ov-tile-sub">
+                    {w.usedPercent !== undefined && w.resetPassed !== true
+                      ? <>израсходовано {formatPercentHuman(w.usedPercent.value)}{" · "}</>
+                      : null}
+                    {w.resetsAtMs !== undefined
+                      ? (w.resetPassed === true
+                        ? <>сброс был в {formatTimeShort(w.resetsAtMs)}</>
+                        : <>сброс в {formatTimeShort(w.resetsAtMs)} ({formatCountdown(w.resetsAtMs, nowMs())})</>)
+                      : "время сброса неизвестно"}
+                  </p>
+                  <p class="ov-tile-note">
+                    Наблюдение провайдера · {formatTimeShort(w.observedAtMs)}
+                    {" · "}
+                    <a href={buildHash(["status"], { section: "observations" })}>источник</a>
+                  </p>
+                </article>
+              ))}
+            </div>
+          </Show>
+        </section>
+
+        <section aria-label="Из чего состоит окно">
+          <h2>Кто съел квоту в окне</h2>
+          <Show when={barData() !== undefined} fallback={
+            <p class="ov-card-note">Состав окна неизвестен: нет сохранённых данных для расчёта.</p>
+          }>
+            <figure class="ov-figure">
+              <div
+                class="ov-track"
+                role="img"
+                aria-label={(barData()?.segments ?? []).map((s) =>
+                  s.kind === "model" ? `${s.model}: ${formatPercentHuman(s.shareOfCapPercent.value)} потолка окна`
+                  : s.kind === "unknown" ? `неизвестно: ${formatPercentHuman(s.shareOfCapPercent.value)}`
+                  : `осталось: ${formatPercentHuman(s.shareOfCapPercent.value)}`).join("; ")}
+              >
+                {(barData()?.segments ?? []).map((s, i) => (
+                  <span
+                    class={s.kind === "model" ? "ov-seg" : s.kind === "unknown" ? "ov-seg ov-seg-unknown" : "ov-seg ov-seg-remainder"}
+                    style={s.kind === "model"
+                      ? { width: `${scaledPercentToWidth(s.shareOfCapPercent.value)}%`, background: BAR_COLORS[i % BAR_COLORS.length] }
+                      : { width: `${scaledPercentToWidth(s.shareOfCapPercent.value)}%` }}
+                  />
+                ))}
+              </div>
+              <figcaption>
+                {`Потолок окна «${WINDOW_LABEL_RU[barData()?.windowKey ?? ""] ?? barData()?.windowKey}» — ${formatPercentHuman(barData()?.capPercent.value ?? "")} месяца; `}
+                {barData()?.observedUsedPercent !== undefined
+                  ? `израсходовано ${pointsOfMonth(bigIntOf(barData()?.observedUsedPercent?.value), bigIntOf(barData()?.capPercent?.value))} из ${formatPercentHuman(barData()?.capPercent.value ?? "")} пунктов`
+                  : barData()?.computedUsedPercentOfCap !== undefined
+                    ? `расчёт ModelTally: израсходовано ${pointsOfMonth(bigIntOf(barData()?.computedUsedPercentOfCap?.value), bigIntOf(barData()?.capPercent?.value))} из ${formatPercentHuman(barData()?.capPercent.value ?? "")} пунктов`
+                    : "расчёт ModelTally"}
+              </figcaption>
+              <ul class="ov-legend ov-legend-wide">
+                {(barData()?.segments ?? []).map((s, i) => (
+                  <li>
+                    <span
+                      class={s.kind === "model" ? "ov-swatch" : s.kind === "unknown" ? "ov-swatch ov-seg-unknown" : "ov-swatch ov-seg-remainder"}
+                      style={s.kind === "model" ? { background: BAR_COLORS[i % BAR_COLORS.length] } : undefined}
+                      aria-hidden="true"
+                    />
+                    <Show when={s.kind === "model"} fallback={
+                      <span>{s.kind === "unknown" ? "Неизвестно" : "Осталось"}</span>
+                    }>
+                      <a href={s.kind === "model" ? buildHash(["spend"], { provider: s.provider, model: s.model }) : "#/spend"}>
+                        {s.kind === "model" ? s.model : ""}
                       </a>
-                    </td>
-                  </tr>
+                    </Show>
+                    {" · "}
+                    {formatPercentHuman(s.shareOfCapPercent.value)}
+                    {s.kind === "model"
+                      ? <>{" · "}{s.amount !== undefined
+                        ? <span title={s.amount.value}>{formatMoneyHuman(s.amount.value)}</span>
+                        : "сумма неизвестна"}
+                        {" · "}{s.kind === "model" ? `${formatCountHuman(s.facts)} ${pluralRu(Number(bigIntOf(s.facts)), ["запрос", "запроса", "запросов"])}` : ""}</>
+                      : null}
+                  </li>
                 ))}
-              </tbody>
-            </table>
+              </ul>
+              <Show when={barData()?.incomplete === true}>
+                <p class="ov-card-note">Часть расходов не оценена — итог неполный (серая штриховка «Неизвестно»).</p>
+              </Show>
+              <table class="sr-only">
+                <caption>Состав окна по моделям</caption>
+                <thead><tr><th scope="col">Сегмент</th><th scope="col">Доля потолка окна</th></tr></thead>
+                <tbody>
+                  {(barData()?.segments ?? []).map((s) => (
+                    <tr>
+                      <td>{s.kind === "model" ? s.model : s.kind === "unknown" ? "Неизвестно" : "Осталось"}</td>
+                      <td>{formatPercentHuman(s.shareOfCapPercent.value)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </figure>
           </Show>
-        </Show>
-      </section>
-      <section aria-label="Reconcile">
-        <h2>Reconcile</h2>
-        <Show when={reconciliation()?.data !== undefined} fallback={<EnvelopeMessages env={reconciliation() ?? props.env} />}>
-          <Show when={(reconciliation()?.data ?? []).length > 0} fallback={
-            <div class="state-box"><p>No computed comparison is available.</p></div>
+        </section>
+
+        <section aria-label="Модели">
+          <h2>Модели по доле квоты</h2>
+          <p class="ov-card-note">
+            Квота одна на все модели; лимит модели — курс пересчёта доллара в проценты квоты, поэтому доли складываются в один потолок.
+            Доли ниже — по всем сохранённым фактам до момента чтения.
+          </p>
+          <Show when={models().length > 0} fallback={
+            <div class="state-box"><p>Пока нет оценённых расходов.</p></div>
           }>
-            <table>
-              <caption>Computed vs reported percent (provisional in this version; no verdict)</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Account scope</th>
-                  <th scope="col">Window</th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Computed</th>
-                  <th scope="col">Reported</th>
-                  <th scope="col">Reported range</th>
-                  <th scope="col">Difference (computed − reported, percentage points)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {(reconciliation()?.data ?? []).map((r) => (
-                  <tr>
-                    <td>
-                      {r.accountScope}
-                      {r.observationId !== undefined
-                        ? <>
-                            {" "}
-                            <a href={buildHash(["status"], { section: "observations" })}>
-                              observation <code>{r.observationId}</code>
-                            </a>
-                          </>
-                        : null}
-                    </td>
-                    <td>{r.windowKey}</td>
-                    <td>{r.status}</td>
-                    <td><PercentText value={r.computed} /></td>
-                    <td><PercentText value={r.reported} /></td>
-                    <td>{r.reportedInterval !== undefined
-                      ? `[${formatScaledPercent(r.reportedInterval.lower.value)}, ${formatScaledPercent(r.reportedInterval.upperExclusive.value)})`
-                      : "unknown"}</td>
-                    <td>{r.delta !== undefined ? formatScaledDelta((r.delta as PercentDelta).value) : "unknown"}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
+            <div class="ov-cards">
+              {paidCards().map((m) => <OverviewModelCard card={m} />)}
+            </div>
+            <Show when={freeCards().length > 0}>
+              <p class="ov-free-row">
+                {`Бесплатные · 0% квоты · ${formatCountHuman(freeFacts().toString())} ${pluralRu(Number(freeFacts()), ["запрос", "запроса", "запросов"])}`}
+              </p>
+            </Show>
           </Show>
-        </Show>
-      </section>
+        </section>
+
+        <nav aria-label="Подробнее" class="ov-footer-links">
+          <ul>
+            <li><a href={buildHash(["spend"])}>Расходы по фактам</a></li>
+            <li><a href={buildHash(["models"])}>Все модели и цены</a></li>
+            <li><a href={buildHash(["plan"])}>Как считается</a></li>
+            <li><a href={buildHash(["status"])}>Проверить данные</a></li>
+          </ul>
+        </nav>
+
+        <details class="ov-details">
+          <summary>Сверка с наблюдением провайдера</summary>
+          <Show when={data()?.reconciliation.data !== undefined} fallback={
+            <p>Сравнение с наблюдением недоступно.</p>
+          }>
+            <Show when={(data()?.reconciliation.data ?? []).length > 0} fallback={
+              <p>Сравнение с наблюдением недоступно.</p>
+            }>
+              <table>
+                <caption>Расчёт ModelTally против сообщения провайдера (предварительно, без вердикта)</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Окно</th>
+                    <th scope="col">Статус</th>
+                    <th scope="col">Расчёт</th>
+                    <th scope="col">Сообщение провайдера</th>
+                    <th scope="col">Разница</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(data()?.reconciliation.data ?? []).map((r) => (
+                    <tr>
+                      <td>{WINDOW_LABEL_RU[r.windowKey] ?? r.windowKey}</td>
+                      <td>{RECON_STATUS_RU[r.status] ?? r.status}</td>
+                      <td>{r.computed !== undefined ? formatPercentHuman(r.computed.value) : "неизвестно"}</td>
+                      <td>{r.reported !== undefined ? formatPercentHuman(r.reported.value) : "неизвестно"}</td>
+                      <td>{r.delta !== undefined
+                        ? `${formatPercentHuman((r.delta as PercentDelta).value).replace(/%$/, "")} п.п.`
+                        : "неизвестно"}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </Show>
+          </Show>
+        </details>
+      </Show>
     </>
   );
 }
@@ -2164,7 +2609,7 @@ function RouteView(props: { readonly route: ParsedRoute }) {
       return <EnvelopeMessages env={env} />;
     }
     if (props.route.name === "quota") {
-      return <QuotaView env={rawEnv as ViewEnvelope<QuotaData>} />;
+      return <OverviewView env={rawEnv as ViewEnvelope<OverviewData>} />;
     }
     if (props.route.name === "spend") {
       return <SpendView route={props.route} env={rawEnv as ViewEnvelope<SpendResponseData>} />;
@@ -2218,32 +2663,32 @@ function App() {
   onCleanup(() => window.removeEventListener("hashchange", onHash));
 
   const parsed = createMemo(() => parseHash(hash()));
-  let mainEl: HTMLElement | undefined;
+  let headingEl: HTMLElement | undefined;
   let firstRoute = true;
   createEffect(() => {
-    // Route changes move focus to main (Back/Forward included).
+    // Route changes move focus to the heading (Back/Forward included).
     void parsed();
     if (firstRoute) { firstRoute = false; return; }
-    mainEl?.focus({ preventScroll: true });
+    headingEl?.focus({ preventScroll: true });
   });
 
   const routeName = () => {
     const p = parsed();
-    return p.kind === "route" ? p.route.name : undefined;
+    return p.kind === "route" ? navNameFor(p.route.name) : undefined;
   };
 
   const title = () => {
     const p = parsed();
     if (p.kind === "route") return TITLES[p.route.name];
-    if (p.kind === "not_found") return "Page not found";
-    return "Invalid link";
+    if (p.kind === "not_found") return "Страница не найдена";
+    return "Недействительная ссылка";
   };
 
   return (
     <div class="layout">
-      <nav class="primary" aria-label="Primary">
+      <nav class="primary" aria-label="Основная">
         <ul>
-          {NAV.filter((item, idx, arr) => arr.findIndex((x) => x.href === item.href) === idx).map((item) => (
+          {NAV.map((item) => (
             <li>
               <a
                 href={item.href}
@@ -2254,23 +2699,38 @@ function App() {
             </li>
           ))}
         </ul>
+        <details class="ov-audit-nav">
+          <summary>Аудит</summary>
+          <ul>
+            {AUDIT_NAV.map((item) => (
+              <li>
+                <a
+                  href={item.href}
+                  aria-current={routeName() === item.name ? "page" : undefined}
+                >
+                  {item.label}
+                </a>
+              </li>
+            ))}
+          </ul>
+        </details>
       </nav>
-      <main ref={(el: HTMLElement) => { mainEl = el; }} tabindex={-1}>
+      <main tabindex={-1}>
         <header>
-          <h1>{title()}</h1>
+          <h1 ref={(el: HTMLElement) => { headingEl = el; }} tabindex={-1}>{title()}</h1>
         </header>
         <Show when={parsed().kind === "route"} fallback={
           <Show when={parsed().kind === "not_found"} fallback={
             <section class="state-box" aria-label="Invalid link">
-              <h2>Invalid link</h2>
-              <p>This link or its filters are invalid. Use the navigation to open a view.</p>
-              <p><a href={buildHash(["quota"])}>Go to Quota</a></p>
+              <h2>Недействительная ссылка</h2>
+              <p>Эта ссылка или фильтры указаны неверно. Вернитесь назад или выберите вид в навигации.</p>
+              <p><a href={buildHash(["quota"])}>Перейти к квоте</a></p>
             </section>
           }>
             <section class="state-box" aria-label="Page not found">
-              <h2>Page not found</h2>
-              <p>This page does not exist.</p>
-              <p><a href={buildHash(["quota"])}>Go to Quota</a></p>
+              <h2>Страница не найдена</h2>
+              <p>Такой страницы нет.</p>
+              <p><a href={buildHash(["quota"])}>Перейти к квоте</a></p>
             </section>
           </Show>
         }>

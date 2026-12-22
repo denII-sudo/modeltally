@@ -264,10 +264,11 @@ describe("hardening: client static accessibility surface", () => {
 
   test("one h1, landmarks, breadcrumb nav, focus management, no modal traps", () => {
     assert.equal((clientSource.match(/<h1[\s>]/g) ?? []).length, 1);
-    assert.ok(clientSource.includes('aria-label="Primary"'));
+    assert.ok(clientSource.includes('aria-label="Основная"'));
     assert.ok(clientSource.includes("<main"));
     assert.ok(clientSource.includes('aria-label="Breadcrumb"'));
-    assert.ok(clientSource.includes("mainEl?.focus"));
+    // forms v2: focus moves to the h1 on route change.
+    assert.ok(clientSource.includes("headingEl?.focus"));
     assert.equal(clientSource.includes('role="dialog"'), false);
     assert.equal(clientSource.includes("innerHTML"), false);
   });
@@ -310,7 +311,9 @@ describe("hardening: client static accessibility surface", () => {
   test("RouteView uses keyed Match (no eager IIFE child); TimeText avoids combined Intl styles", () => {
     assert.equal(clientSource.includes("{(() => {"), false);
     assert.ok(clientSource.includes("<Match when={envelope()} keyed>"));
-    assert.ok(clientSource.includes("formatLocalWithZone"));
+    // TimeText now renders the short form directly (no combined-style
+    // Intl call at all); the full ISO stays in the title attribute.
+    assert.ok(clientSource.includes("formatTimeShort"));
     assert.equal(clientSource.includes('timeZoneName: "short",\n  });'), false);
   });
 
@@ -321,7 +324,9 @@ describe("hardening: client static accessibility surface", () => {
     // Cross-form links go through buildHash with fixed params.
     for (const target of [
       'buildHash(["status"], { section: "observations" })',
-      'buildHash(["status"], { section: "catalog" })',
+      // forms v2 primary screen links to status itself; the catalog
+      // section is reached from the status page, not the quota tiles.
+      'buildHash(["status"])',
       'buildHash(["transfer"])',
       'buildHash(["transfer"], {',
     ]) {
