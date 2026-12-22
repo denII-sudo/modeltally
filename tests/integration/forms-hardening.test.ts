@@ -333,4 +333,28 @@ describe("hardening: client static accessibility surface", () => {
       assert.ok(clientSource.includes(target), `missing validated link builder: ${target}`);
     }
   });
+
+  test("forms v2: quota is the overview, human-first, no raw scaled formatter", () => {
+    // The default route renders the overview (tiles, bar, cards).
+    assert.ok(clientSource.includes('props.route.name === "quota"'));
+    assert.ok(clientSource.includes("<OverviewView env="));
+    // One formatter module; no six-decimal scaled percent display.
+    assert.ok(clientSource.includes('from "./format.js"'));
+    assert.equal(clientSource.includes("function formatScaledPercent"), false);
+    // Remaining is always an upper bound of an observation.
+    assert.ok(clientSource.includes("Осталось не более"));
+    // Partial data gets a distinct hatch and a notice, never a total.
+    assert.ok(clientSource.includes("ov-seg-unknown"));
+    assert.ok(clientSource.includes("Часть расходов не оценена"));
+    // Raw values live in drill-down details.
+    assert.ok(clientSource.includes('<summary>Точное значение</summary>'));
+    assert.ok(clientSource.includes("Показать происхождение"));
+    // Window presets on the spend filters.
+    for (const preset of ["5 часов", "Неделя", "Месяц"]) {
+      assert.ok(clientSource.includes(`>${preset}</button>`), `missing preset ${preset}`);
+    }
+    // Russian chrome for the navigation and headings.
+    assert.ok(clientSource.includes('label: "Квота"'));
+    assert.ok(clientSource.includes('label: "Расходы"'));
+  });
 });

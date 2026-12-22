@@ -1863,7 +1863,11 @@ function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
                       aria-hidden="true"
                     />
                     <Show when={s.kind === "model"} fallback={
-                      <span>{s.kind === "unknown" ? "Неизвестно" : "Осталось"}</span>
+                      <span>{s.kind === "unknown"
+                        ? "Неизвестно"
+                        : barData()?.observedUsedPercent !== undefined
+                          ? "Осталось"
+                          : "Не более (расчёт ModelTally)"}</span>
                     }>
                       <a href={s.kind === "model" ? buildHash(["spend"], { provider: s.provider, model: s.model }) : "#/spend"}>
                         {s.kind === "model" ? s.model : ""}
@@ -1889,7 +1893,9 @@ function OverviewView(props: { readonly env: ViewEnvelope<OverviewData> }) {
                 <tbody>
                   {(barData()?.segments ?? []).map((s) => (
                     <tr>
-                      <td>{s.kind === "model" ? s.model : s.kind === "unknown" ? "Неизвестно" : "Осталось"}</td>
+                      <td>{s.kind === "model" ? s.model : s.kind === "unknown" ? "Неизвестно"
+                        : barData()?.observedUsedPercent !== undefined ? "Осталось"
+                          : "Не более (расчёт ModelTally)"}</td>
                       <td>{formatPercentHuman(s.shareOfCapPercent.value)}</td>
                     </tr>
                   ))}
