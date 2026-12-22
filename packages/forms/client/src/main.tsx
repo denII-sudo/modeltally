@@ -2603,12 +2603,19 @@ function RouteView(props: { readonly route: ParsedRoute }) {
   // tab becomes visible again. The server is the only reader; nothing
   // here leaves loopback or touches the internet.
   const [refreshTick, setRefreshTick] = createSignal(0);
+  let lastPath: string | undefined;
   createEffect(() => {
     const route = props.route;
     refreshTick();
-    setState({ kind: "loading" });
+    const path = apiPathForRoute(route);
+    // Only a route change blanks the view; a refresh keeps the last
+    // known envelope until the new read from the sidecar arrives.
+    if (path !== lastPath) {
+      lastPath = path;
+      setState({ kind: "loading" });
+    }
     let cancelled = false;
-    fetch(apiPathForRoute(route), {
+    fetch(path, {
       headers: { Accept: "application/json" },
       cache: "no-store",
     })
@@ -2625,11 +2632,19 @@ function RouteView(props: { readonly route: ParsedRoute }) {
     onCleanup(() => { cancelled = true; });
   });
   createEffect(() => {
-    const onVisible = () => {
+    // Automatic re-read while the page is visible: the local sidecar is
+    // the only source, so this is a loopback read, never the internet.
+    const bump = () => {
       if (document.visibilityState === "visible") setRefreshTick((n) => n + 1);
     };
-    document.addEventListener("visibilitychange", onVisible);
-    onCleanup(() => document.removeEventListener("visibilitychange", onVisible));
+    const timer = setInterval(bump, 30_000);
+    window.addEventListener("focus", bump);
+    document.addEventListener("visibilitychange", bump);
+    onCleanup(() => {
+      clearInterval(timer);
+      window.removeEventListener("focus", bump);
+      document.removeEventListener("visibilitychange", bump);
+    });
   });
   const envelope = createMemo(() =>
     state().kind === "envelope"
